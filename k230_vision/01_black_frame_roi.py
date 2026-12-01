@@ -1,0 +1,780 @@
+# -*- coding: utf-8 -*-
+# 静态靶面四点打靶 —— 视觉第一步：识别靶纸方框并放大识别区域
+#
+# 结构照 CanMV 官方示例写：
+#   resources/examples/11-Feature-Detection/find_rects.py
+#   resources/examples/11-Feature-Detection/find_blobs.py
+#   resources/examples/17-Sensor/camera_manual_exposure_lcd.py
+#
+# 流程：
+#   1. 全图缩一半，find_blobs 用实测灰度阈值找靶纸方框 → 得到外接矩形
+#   2. 把这个框（外扩一点）锁定成 ROI，此后只在框内工作
+#   3. 框内裁切+缩放到长边 480 → 二值化（框为暗）→ find_rects 求四个角点
+#   4. 显示时把框内画面放大铺满屏幕（就是题目要的「放大识别区域」）
+import time, os, gc, sys, math
+
+from media.sensor import *
+from media.display import *
+from media.media import *
+from machine import FPIOA, UART
+
+# ============================================================
+# 1. 显示模式：三选一
+# ============================================================
+DISPLAY_MODE = "HDMI"      # "HDMI"（LT9611，1080P）/ "LCD"（ST7701，800x480）/ "VIRT"（只用 IDE）
+
+# ============================================================
+# 2. 采集参数
+# ============================================================
+DETECT_WIDTH = ALIGN_UP(1920, 16)
+DETECT_HEIGHT = 1080
+COARSE_SCALE = 2           # 粗定位把图缩几倍（2 => 960x540）
+COARSE_W = ALIGN_UP(DETECT_WIDTH // COARSE_SCALE, 16)
+COARSE_H = DETECT_HEIGHT // COARSE_SCALE
+
+# ============================================================
+# 3. 灰度阈值（你实测值）
+# ============================================================
+MEASURED_THRESHOLD = (56, 255)
+
+# 这个范围在二值图里选中的是「纸面/亮背景」，黑胶布比它更暗（L < 56），
+# 所以这里必须是 False：黑框落在 (0, 55) 这一侧。
+#   False = 黑框在阈值之外 → 找框用 (0,55)，二值化用 (56,255) 让亮面变白、黑框变暗
+#   True  = 黑框正好被阈值选中（换纸/换光后可能出现）
+# 判断依据：串口第一条日志里的 density
+#   0.05 ~ 0.40 → 找对了，是黑框环
+#   接近 1.0    → 选中的是纸面，把本项反过来
+FRAME_IS_SELECTED = False
+
+# ============================================================
+# 4. 找框判据（已按实测填好：靶纸框 596x434、pixels 43126、density 0.144）
+#    靶纸放远检不到时，把 BOX_SIDE_MIN / BLACK_PIXELS_MIN 按比例调小
+# ============================================================
+BOX_SIDE_MIN = 150         # 方框最小边长（缩小图尺度 px）= 434 × 35%
+BLACK_PIXELS_MIN = 8600    # 块最少像素（缩小图尺度）= 43126 × 20%
+HOLLOW_MIN = 0.058         # 空心度下限 = 0.144 × 0.4（细线排除）
+HOLLOW_MAX = 0.259         # 空心度上限 = 0.144 × 1.8（实心块排除）
+ASPECT_MIN = 0.30          # 短边/长边 下限（A4 = 0.707）
+MOVE_TOL = 40              # 连续两帧框位置差多少以内算稳定（缩小图尺度）
+NEED_STABLE = 2            # 连续几帧稳定才锁定
+
+# ============================================================
+# 5. 锁定 ROI 与框内精定位
+# ============================================================
+ROI_PAD_RATIO = 0.06       # 锁定 ROI 外扩比例
+ROI_PAD_MIN = 14           # 外扩最小值（缩小图尺度 px）
+REFINE_MAX_SIDE = 480      # 框内小图长边上限（px）
+REFINE_PIXELS_MIN = 500    # 框内找暗环时的最小像素（480 长边子图上）
+RECT_THRESHOLD = 5000      # find_rects 梯度门限（仅备用方案用）
+LOST_MAX = 10              # 连续丢失多少帧后解锁重搜
+
+JUMP_RATIO = 0.20         # 新四点相对上一帧跳变超过平均边长的 20% 就沿用上一帧
+PRINT_EVERY = 10           # 每 N 帧打印一次
+WARMUP_FRAMES = 20         # 前 N 帧只显示不检测，等自动曝光稳定
+MAX_BOX_RATIO = 0.70       # 框占画面面积上限，超过就认为黑框和暗背景粘在一起了
+
+# ============================================================
+# 6. 性能（帧率）
+# ============================================================
+# 锁定后每 N 帧才做一次精定位。静态靶面四点几乎不动，
+# 中间帧直接复用上一次结果 —— 这是最省的一刀，实测能省掉一半的
+# find_rects 时间（find_rects 是整条链路里最贵的一步）。
+REFINE_EVERY = 2
+# 放大显示的上限。之前是直接铺满 1920x1080（157 万像素插值），
+# 那是锁定后帧率掉到 10 的主要原因；识别本身只有 464x352（16 万像素）。
+ZOOM_MAX_W = 800
+ZOOM_MAX_H = 600
+# 是否放大显示框内画面。
+#   True  = 放大显示（好看、方便对靶，但要插值 48 万像素）
+#   False = 直接显示全图（HDMI 下 1:1 直通零拷贝，最省 —— 要极限帧率就关掉）
+SHOW_ZOOM = True
+
+# ============================================================
+# 7. 串口输出（发给 STM32F103RCT6）
+# ============================================================
+UART_ENABLE = True
+UART_ID = UART.UART2
+UART_BAUDRATE = 115200
+# 引脚按庐山派 K230 的 40pin 引脚图来：
+#   排针第 11 脚 = GPIO05 = UART2_TXD
+#   排针第 13 脚 = GPIO06 = UART2_RXD
+# 注意别和排针编号搞混 —— fpioa.set_function 传的是 GPIO 编号。
+# 课程例程里写 11/12（GPIO11/GPIO12）在排针上没有引出，接不到。
+UART_TX_PIN = 5            # GPIO5 -> STM32 USARTx_RX
+UART_RX_PIN = 6            # GPIO6 <- STM32 USARTx_TX
+SEND_EVERY = 1             # 二进制模式下每 N 帧发一帧
+ASCII_EVERY = 5            # 文本模式下每 N 帧发一行（刷太快看不清）
+
+# 发送模式：
+#   1 = ASCII 文本 —— 调试用。接 USB-TTL 到电脑，串口助手直接看到数字，
+#       不用切 HEX 模式，也不用连 STM32。
+#   0 = 25 字节二进制帧 —— 正式模式，发给 STM32（协议见 PROTOCOL.md）。
+UART_MODE = 0
+
+# 帧格式见 PROTOCOL.md
+FRAME_H0 = 0xAA
+FRAME_H1 = 0x55
+FRAME_LEN = 25             # 头2 + 长度1 + 有效1 + 宽高4 + 四点16 + 校验1
+
+# ============================================================
+# 全局
+# ============================================================
+sensor = None
+uart = None
+display_w = 800
+display_h = 480
+blob_range = (0, 80)       # 找框用的阈值范围（选中的就是框）
+dark_range = (80, 255)     # binary() 里置白的范围，剩下的自然变暗 = 框
+
+
+def build_ranges():
+    """
+    由 MEASURED_THRESHOLD 推出两个范围：
+      blob_range = 找框用（范围内就是这个方框）
+      dark_range = binary() 里置白的范围，范围外变暗 → 方框成为唯一的暗块
+    """
+    global blob_range, dark_range
+    lo, hi = MEASURED_THRESHOLD
+    if lo > 0:
+        other = (0, lo - 1)
+    elif hi < 255:
+        other = (hi + 1, 255)
+    else:
+        other = (lo, hi)
+    if FRAME_IS_SELECTED:
+        blob_range, dark_range = (lo, hi), other
+    else:
+        blob_range, dark_range = other, (lo, hi)
+    print("[range] 找框 =", blob_range, " 二值化置白 =", dark_range)
+
+
+def show_exc(e):
+    """
+    打印异常。有些 CanMV 固件（如 0.4.0）没有 sys.print_exception，
+    直接调用会再抛 AttributeError 把真正的错误盖掉，所以这里做三层兜底。
+    """
+    try:
+        sys.print_exception(e)
+        return
+    except BaseException:
+        pass
+    try:
+        import traceback
+        traceback.print_exception(e)
+        return
+    except BaseException:
+        pass
+    print("EXC:", e)
+
+
+def camera_init():
+    global sensor, display_w, display_h
+
+    # ---------- 显示器 ----------
+    if DISPLAY_MODE == "HDMI":
+        display_w, display_h = 1920, 1080
+        Display.init(Display.LT9611, width=display_w, height=display_h, to_ide=True)
+    elif DISPLAY_MODE == "LCD":
+        display_w, display_h = 800, 480
+        Display.init(Display.ST7701, width=display_w, height=display_h, to_ide=True)
+    else:
+        display_w, display_h = 800, 480
+        Display.init(Display.VIRT, width=display_w, height=display_h, fps=60, to_ide=True)
+
+    # ---------- 摄像头 ----------
+    sensor = Sensor(width=DETECT_WIDTH, height=DETECT_HEIGHT)
+    sensor.reset()
+    sensor.set_framesize(width=DETECT_WIDTH, height=DETECT_HEIGHT, chn=CAM_CHN_ID_0)
+    sensor.set_pixformat(Sensor.RGB565, chn=CAM_CHN_ID_0)
+
+    # 画面偏暗时把下面两行的注释去掉，改用固定曝光（单位 us）
+    # sensor.auto_exposure(False)
+    # sensor.exposure(20000)
+
+    MediaManager.init()
+    sensor.run()
+
+
+def camera_deinit():
+    global sensor
+    if isinstance(sensor, Sensor):
+        sensor.stop()
+    Display.deinit()
+    os.exitpoint(os.EXITPOINT_ENABLE_SLEEP)
+    time.sleep_ms(100)
+    MediaManager.deinit()
+
+
+def uart_init():
+    """初始化串口（发给 STM32）。失败也不影响视觉部分。"""
+    global uart
+    if not UART_ENABLE:
+        print("[uart] disabled")
+        return
+    try:
+        fpioa = FPIOA()
+        fpioa.set_function(UART_TX_PIN, FPIOA.UART2_TXD)
+        fpioa.set_function(UART_RX_PIN, FPIOA.UART2_RXD)
+        uart = UART(UART_ID, UART_BAUDRATE)
+        print("[uart] %d baud, TX=GPIO%d RX=GPIO%d" % (
+            UART_BAUDRATE, UART_TX_PIN, UART_RX_PIN))
+    except BaseException as e:
+        uart = None
+        print("[uart] init 失败:", e)
+
+
+def uart_deinit():
+    global uart
+    if uart is not None:
+        try:
+            uart.deinit()
+        except BaseException:
+            pass
+        uart = None
+
+
+def send_frame(valid, w, h, pts):
+    """
+    发给 STM32 的一帧，25 字节，全部小端：
+      [0]0xAA [1]0x55 [2]25 [3]valid
+      [4..5]imgW [6..7]imgH
+      [8..23] P1x P1y P2x P2y P3x P3y P4x P4y（各 uint16）
+      [24] 校验 = 前 24 字节之和 & 0xFF
+    pts 为 None 时坐标填 0。
+    """
+    if uart is None:
+        return False
+    buf = bytearray(FRAME_LEN)
+    buf[0] = FRAME_H0
+    buf[1] = FRAME_H1
+    buf[2] = FRAME_LEN
+    buf[3] = 1 if valid else 0
+    buf[4] = w & 0xFF
+    buf[5] = (w >> 8) & 0xFF
+    buf[6] = h & 0xFF
+    buf[7] = (h >> 8) & 0xFF
+    k = 8
+    for i in range(4):
+        if pts is not None and i < len(pts):
+            x = int(pts[i][0])
+            y = int(pts[i][1])
+        else:
+            x = 0
+            y = 0
+        buf[k] = x & 0xFF
+        buf[k + 1] = (x >> 8) & 0xFF
+        buf[k + 2] = y & 0xFF
+        buf[k + 3] = (y >> 8) & 0xFF
+        k += 4
+    s = 0
+    for i in range(FRAME_LEN - 1):
+        s += buf[i]
+    buf[FRAME_LEN - 1] = s & 0xFF
+    try:
+        uart.write(buf)
+        return True
+    except BaseException as e:
+        print("[uart] write 失败:", e)
+        return False
+
+
+def send_ascii(valid, w, h, pts):
+    """
+    调试用的纯文本帧，电脑串口助手直接可读（不用 HEX 模式）：
+        P1(459,717) P2(1320,717) P3(1328,96) P4(434,101) V1 1920x1080
+    未锁定时：
+        P1(-,-) P2(-,-) P3(-,-) P4(-,-) V0 1920x1080
+    """
+    if uart is None:
+        return False
+    if pts is None:
+        s = "P1(-,-) P2(-,-) P3(-,-) P4(-,-) V0 %dx%d\r\n" % (w, h)
+    else:
+        s = "P1(%d,%d) P2(%d,%d) P3(%d,%d) P4(%d,%d) V%d %dx%d\r\n" % (
+            int(pts[0][0]), int(pts[0][1]),
+            int(pts[1][0]), int(pts[1][1]),
+            int(pts[2][0]), int(pts[2][1]),
+            int(pts[3][0]), int(pts[3][1]),
+            1 if valid else 0, w, h)
+    try:
+        uart.write(s)
+        return True
+    except BaseException as e:
+        print("[uart] ascii write 失败:", e)
+        return False
+
+
+def cl(v, lo, hi):
+    """夹取，防止绘制坐标越界（负坐标会让某些固件直接抛异常）"""
+    return lo if v < lo else (hi if v > hi else v)
+
+
+def align16(v):
+    """
+    K230 的图像宽度必须是 8 的倍数（示例里的 ALIGN_UP(…,16) 就是干这个的），
+    否则 copy()/show_image() 会抛 "Image width must be an integral multiple of 8 pixels"。
+    这里向下对齐到 16，保证不会超过屏幕尺寸。
+    """
+    v = int(v)
+    if v < 16:
+        return 16
+    return (v // 16) * 16
+
+
+def rect_area(pts):
+    """四边形面积（鞋带公式）"""
+    s = 0.0
+    n = len(pts)
+    for i in range(n):
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % n]
+        s += x1 * y2 - x2 * y1
+    return abs(s) * 0.5
+
+
+def order_pts(pts):
+    """
+    按题目约定的 P1~P4 排列（见 PDF 图2「测试纸（紫外感光纸）图」）：
+        P1 = 左下    P2 = 右下    P3 = 右上    P4 = 左上
+    题目要求按 P1 → P2 → P3 → P4 打靶，也就是从左下起逆时针走一圈。
+
+    前提：相机看纸时「纸的上方」朝画面上方（小车静止、姿态自定，
+    装机时把相机摆正即可）。若相机倒置，P1/P4、P2/P3 会互换。
+    """
+    cy = sum(p[1] for p in pts) / 4.0
+    top = [p for p in pts if p[1] < cy]
+    bottom = [p for p in pts if p[1] >= cy]
+    if len(top) == 2 and len(bottom) == 2:
+        top = sorted(top, key=lambda p: p[0])        # [左上, 右上]
+        bottom = sorted(bottom, key=lambda p: p[0])  # [左下, 右下]
+        return [bottom[0], bottom[1], top[1], top[0]]  # P1, P2, P3, P4
+    ys = sorted(pts, key=lambda p: p[1])
+    top = sorted(ys[:2], key=lambda p: p[0])
+    bottom = sorted(ys[2:], key=lambda p: p[0])
+    return [bottom[0], bottom[1], top[1], top[0]]
+
+
+def find_black_box(gray):
+    """
+    粗定位：在缩小后的灰度图上找靶纸方框。
+    返回 (best, rej)：
+      best = (x, y, w, h, pixels, density) 通过判据的最大块，或 None
+      rej  = 被判据淘汰的最大块 (w, h, pixels, density)，用于诊断，或 None
+    """
+    best = None
+    best_area = 0
+    rej = None
+    rej_area = 0
+    for b in gray.find_blobs([blob_range],
+                             pixels_threshold=BLACK_PIXELS_MIN,
+                             area_threshold=BLACK_PIXELS_MIN):
+        w = b.w()
+        h = b.h()
+        if w < BOX_SIDE_MIN or h < BOX_SIDE_MIN:
+            continue
+        if min(w, h) < max(w, h) * ASPECT_MIN:
+            continue
+        px = b.pixels()
+        d = px / float(w * h)
+        # 框太大：黑框和暗背景粘成一片了（把纸挪到画面中间、让四周有亮背景）
+        if w * h > MAX_BOX_RATIO * COARSE_W * COARSE_H:
+            if w * h > rej_area:
+                rej_area = w * h
+                rej = (w, h, px, d)
+            continue
+        if d < HOLLOW_MIN or d > HOLLOW_MAX:
+            if w * h > rej_area:
+                rej_area = w * h
+                rej = (w, h, px, d)
+            continue
+        if w * h > best_area:
+            best_area = w * h
+            best = (b.x(), b.y(), w, h, px, d)
+    return best, rej
+
+
+def dist2(p, q):
+    dx = p[0] - q[0]
+    dy = p[1] - q[1]
+    return dx * dx + dy * dy
+
+
+def quad_is_valid(pts, sw, sh, ref_pts):
+    """
+    校验 find_rects 给出的四边形是否可信。四条一起卡：
+      1. 四个顶点都落在子图范围内（find_rects 会给跑到图外的点，日志里 y=37 < ROI 起点就是这么来的）
+      2. 面积占子图 30%~105%（太小是噪声小块，太大是整幅边界）
+      3. 长边/短边 在 1.05~1.95（A4 = 1.414，透视会拉大）
+      4. 每个顶点都能在 ref_pts（min_corners 的结果）里找到 25% 长边以内的对应点
+    """
+    # 1. 范围
+    for p in pts:
+        if p[0] < -2 or p[0] > sw + 2 or p[1] < -2 or p[1] > sh + 2:
+            return False
+    # 2. 面积
+    a = rect_area(pts)
+    sub_area = float(sw * sh)
+    if a < 0.30 * sub_area or a > 1.05 * sub_area:
+        return False
+    # 3. 长宽比
+    edges = []
+    for i in range(4):
+        edges.append(dist2(pts[i], pts[(i + 1) % 4]))
+    long_e2 = max(edges)
+    short_e2 = min(edges)
+    if short_e2 < 1:
+        return False
+    if long_e2 > 3.8 * short_e2 or long_e2 < 1.1 * short_e2:
+        return False
+    # 4. 与 min_corners 的顶点距离
+    if ref_pts is not None:
+        tol2 = (0.25 * 0.25) * long_e2
+        for p in pts:
+            if min(dist2(p, q) for q in ref_pts) > tol2:
+                return False
+    return True
+
+
+def blob_min_corners(gray_sub):
+    """框内最大的暗块 → 它的旋转外接矩形四角（子图坐标），找不到返回 None"""
+    best = None
+    best_px = 0
+    sub_area = float(gray_sub.width() * gray_sub.height())
+    for b in gray_sub.find_blobs([blob_range],
+                                 pixels_threshold=REFINE_PIXELS_MIN,
+                                 area_threshold=REFINE_PIXELS_MIN):
+        bw = b.w()
+        bh = b.h()
+        if bw < 20 or bh < 20:
+            continue
+        d = b.pixels() / float(bw * bh)
+        if d < 0.04 or d > 0.60:
+            continue
+        if bw * bh > 0.95 * sub_area:
+            continue
+        px = b.pixels()
+        if px > best_px:
+            best_px = px
+            best = b
+    if best is None:
+        return None
+    cs = best.min_corners()
+    if cs is None or len(cs) != 4:
+        return None
+    return [[cs[k][0], cs[k][1]] for k in range(4)]
+
+
+def refine_corners(img, roi):
+    """
+    框内精定位，返回 (4 个角点, 用的方法名)，失败返回 (None, None)。
+
+    两条路，先精确后兜底：
+      主方案 find_rects：给出贴合梯形的真四边形，精度最高。
+                          但它在二值图上容易抓到噪声边，所以用 min_corners
+                          的结果当先验做四重校验，不合格就丢掉。
+      兜底 min_corners：blob 的旋转外接矩形，永远可用，但透视下
+                        斜边贴不住，顶点可能偏 10~20mm，只作退化用。
+    """
+    x, y, w, h = roi
+
+    long_side = max(w, h)
+    s = 1.0 if long_side <= REFINE_MAX_SIDE else REFINE_MAX_SIDE / float(long_side)
+    sw = align16(max(16, int(w * s)))
+    sh = max(16, int(h * s))
+
+    # 一行完成「裁切 + 缩放」，这就是把识别区域放大到最舒服的尺度
+    sub = img.copy(roi=(x, y, w, h), x_size=sw, y_size=sh)
+    sub = sub.to_grayscale(copy=True)
+
+    ref = blob_min_corners(sub)
+
+    # ---- 主方案：二值化后 find_rects，用 ref 做校验 ----
+    quad = None
+    try:
+        binimg = sub.copy()
+        binimg.binary([dark_range])
+        best_area = 0
+        for r in binimg.find_rects(threshold=RECT_THRESHOLD):
+            pts = r.corners()
+            if pts is None or len(pts) != 4:      # 实测偶尔只给 3 个点，必须拦住
+                continue
+            if not quad_is_valid(pts, sw, sh, ref):
+                continue
+            a = rect_area(pts)
+            if a > best_area:
+                best_area = a
+                quad = pts
+    except BaseException as e:
+        print("find_rects 异常:", e)
+
+    mode = "rect"
+    if quad is None:
+        quad = ref
+        mode = "min_corners"
+    if quad is None:
+        return None, None
+
+    # 子图坐标 → 原图坐标
+    ix = w / float(sw)
+    iy = h / float(sh)
+    pts = [[p[0] * ix + x, p[1] * iy + y] for p in quad]
+    return order_pts(pts), mode
+
+
+def capture_picture():
+    global sensor
+
+    fps = time.clock()
+
+    locked = False
+    roi = None
+    corners = None
+    hold_corners = None
+    box = None
+    rej = None
+    miss = 0
+    last_box = None
+    stable = 0
+    frame = 0
+
+    while True:
+        fps.tick()
+        try:
+            os.exitpoint()
+            img = sensor.snapshot()
+            t0 = time.ticks_ms()
+            frame += 1
+            warm = (frame <= WARMUP_FRAMES)
+
+            # ================= 1. 找框 / 精定位 =================
+            if (not locked) and (not warm):
+                # 先缩小再灰度，比「整图灰度再缩小」快 4 倍。
+                # 注意用 x_size/y_size 指定目标尺寸：CanMV 的 x_scale 是「目标 = 源 × scale」，
+                # 写 x_scale=2 会把图放大到 3840x2160，正好反了。
+                gray = img.copy(x_size=COARSE_W, y_size=COARSE_H)
+                gray = gray.to_grayscale(copy=True)
+                box, rej = find_black_box(gray)
+
+                if box is not None:
+                    if last_box is not None:
+                        ok = True
+                        for k in range(4):
+                            if abs(box[k] - last_box[k]) > MOVE_TOL:
+                                ok = False
+                                break
+                        stable = stable + 1 if ok else 0
+                    last_box = box
+                    if stable + 1 >= NEED_STABLE:
+                        bx = box[0] * COARSE_SCALE
+                        by = box[1] * COARSE_SCALE
+                        bw = box[2] * COARSE_SCALE
+                        bh = box[3] * COARSE_SCALE
+                        pad_x = max(ROI_PAD_MIN * COARSE_SCALE, int(bw * ROI_PAD_RATIO))
+                        pad_y = max(ROI_PAD_MIN * COARSE_SCALE, int(bh * ROI_PAD_RATIO))
+                        x0 = max(0, bx - pad_x)
+                        y0 = max(0, by - pad_y)
+                        roi = (x0, y0, min(DETECT_WIDTH - x0, bw + 2 * pad_x),
+                               min(DETECT_HEIGHT - y0, bh + 2 * pad_y))
+                        locked = True
+                        miss = 0
+                        last_box = None
+                        stable = 0
+                        hold_corners = None
+                        print("[lock] roi =", roi)
+                else:
+                    last_box = None
+                    stable = 0
+
+            if locked:
+                # 精定位按 REFINE_EVERY 降频：静态靶面四点几乎不动，
+                # 中间帧直接复用上一次结果（find_rects 是整条链路最贵的一步）
+                mode = None
+                do_refine = (hold_corners is None) or (frame % REFINE_EVERY == 0)
+                if do_refine:
+                    try:
+                        corners, mode = refine_corners(img, roi)
+                    except BaseException as e:
+                        corners = None
+                        if miss == 0:
+                            print("refine 异常:", e)
+                else:
+                    corners = hold_corners
+                    mode = "reuse"
+
+                # 多帧一致性：新四点相对上一帧跳变太大（抖动/单帧误检）就沿用上一帧
+                if corners is not None and hold_corners is not None:
+                    span = 0.0
+                    for k in range(4):
+                        d = math.sqrt(dist2(corners[k], hold_corners[k]))
+                        if d > span:
+                            span = d
+                    avg_edge = 0.0
+                    for k in range(4):
+                        avg_edge += math.sqrt(dist2(corners[k], corners[(k + 1) % 4]))
+                    avg_edge = avg_edge / 4.0
+                    if avg_edge > 1 and span > JUMP_RATIO * avg_edge:
+                        corners = hold_corners
+                        mode = "hold"
+
+                if corners is None:
+                    miss += 1
+                    if miss > LOST_MAX:
+                        print("[unlock] lost")
+                        locked = False
+                        roi = None
+                        corners = None
+                        hold_corners = None
+                        stable = 0
+                else:
+                    miss = 0
+                    hold_corners = corners
+
+            # ================= 2. 显示 =================
+            det = time.ticks_ms() - t0
+            if locked:
+                if SHOW_ZOOM:
+                    # 放大框内画面（好看，但是要插值，比较贵）
+                    s = min(ZOOM_MAX_W / float(roi[2]), ZOOM_MAX_H / float(roi[3]),
+                            display_w / float(roi[2]), display_h / float(roi[3]))
+                    out_w = align16(max(16, int(roi[2] * s)))
+                    out_h = max(16, int(roi[3] * s))
+                    out = img.copy(roi=roi, x_size=out_w, y_size=out_h)
+                    # 用「实际输出尺寸 / ROI 尺寸」换算，避免 16 对齐取整带来偏移
+                    sx = out_w / float(roi[2])
+                    sy = out_h / float(roi[3])
+                    ox = roi[0]
+                    oy = roi[1]
+                    tag = "zoom x%.2f" % sx
+                else:
+                    # 不放大：直接显示全图，最省（HDMI 下 1:1 直通，零拷贝）
+                    s = min(display_w / float(DETECT_WIDTH),
+                            display_h / float(DETECT_HEIGHT))
+                    out_w = align16(max(16, int(DETECT_WIDTH * s)))
+                    out_h = max(16, int(DETECT_HEIGHT * s))
+                    if out_w == DETECT_WIDTH and out_h == DETECT_HEIGHT:
+                        out = img
+                    else:
+                        out = img.copy(x_size=out_w, y_size=out_h)
+                    sx = out_w / float(DETECT_WIDTH)
+                    sy = out_h / float(DETECT_HEIGHT)
+                    ox = 0
+                    oy = 0
+                    tag = "full"
+
+                # 四点统一换算到输出图坐标（所有绘制都夹在图内）
+                if corners is not None:
+                    for i in range(4):
+                        px = cl(int((corners[i][0] - ox) * sx), 2, out_w - 3)
+                        py = cl(int((corners[i][1] - oy) * sy), 2, out_h - 3)
+                        qx = cl(int((corners[(i + 1) % 4][0] - ox) * sx), 2, out_w - 3)
+                        qy = cl(int((corners[(i + 1) % 4][1] - oy) * sy), 2, out_h - 3)
+                        out.draw_line(px, py, qx, qy, color=(0, 255, 0), thickness=2)
+                        out.draw_circle(px, py, 8, color=(255, 0, 0), thickness=2)
+                        out.draw_string_advanced(cl(px + 12, 0, out_w - 50),
+                                                 cl(py - 30, 0, out_h - 30),
+                                                 24, "P" + str(i + 1), color=(255, 255, 0))
+                out.draw_string_advanced(8, 8, 24,
+                                         "%s  det %dms" % (tag, det),
+                                         color=(255, 255, 0))
+                Display.show_image(out, x=(display_w - out_w) // 2,
+                                   y=(display_h - out_h) // 2)
+            else:
+                # 未锁定：显示全图
+                s = min(display_w / float(DETECT_WIDTH), display_h / float(DETECT_HEIGHT))
+                out_w = align16(max(16, int(DETECT_WIDTH * s)))
+                out_h = max(16, int(DETECT_HEIGHT * s))
+                if out_w == DETECT_WIDTH and out_h == DETECT_HEIGHT:
+                    out = img
+                else:
+                    out = img.copy(x_size=out_w, y_size=out_h)
+                if box is not None:
+                    out.draw_rectangle(cl(int(box[0] * COARSE_SCALE * s), 1, out_w - 4),
+                                       cl(int(box[1] * COARSE_SCALE * s), 1, out_h - 4),
+                                       cl(int(box[2] * COARSE_SCALE * s), 4, out_w - 4),
+                                       cl(int(box[3] * COARSE_SCALE * s), 4, out_h - 4),
+                                       color=(255, 255, 0), thickness=3)
+                out.draw_string_advanced(8, 8, 28,
+                                         "WARMUP %d" % (WARMUP_FRAMES - frame)
+                                         if warm else "SEARCH FRAME",
+                                         color=(255, 200, 0) if warm else (255, 60, 60))
+                Display.show_image(out, x=(display_w - out_w) // 2,
+                                   y=(display_h - out_h) // 2)
+
+            out = None
+            img = None
+            gc.collect()
+
+            # ================= 3. 日志 =================
+            if frame == 1 or frame % PRINT_EVERY == 0:
+                if locked and corners is not None:
+                    ps = [[int(c[0] + 0.5), int(c[1] + 0.5)] for c in corners]
+                    print("#%d roi=%s P=%s [%s] fps=%d" % (
+                        frame, roi, ps, mode, int(fps.fps())))
+                elif locked:
+                    print("#%d roi=%s refine fail miss=%d fps=%d" % (
+                        frame, roi, miss, int(fps.fps())))
+                elif box is not None:
+                    print("#%d cand x=%d y=%d w=%d h=%d px=%d density=%.3f fps=%d" % (
+                        frame, box[0], box[1], box[2], box[3], box[4], box[5],
+                        int(fps.fps())))
+                elif rej is not None:
+                    print("#%d no pass: w=%d h=%d px=%d density=%.3f fps=%d" % (
+                        frame, rej[0], rej[1], rej[2], rej[3], int(fps.fps())))
+                    if rej[0] * rej[1] > MAX_BOX_RATIO * COARSE_W * COARSE_H:
+                        print("   框太大（占画面 >%d%%）→ 黑框和暗背景粘成一片了：" % (
+                            int(MAX_BOX_RATIO * 100)))
+                        print("   把靶纸挪到画面中间、四周留出亮背景，或给纸面补光")
+                    elif rej[3] > 0.60:
+                        print("   density 偏大 → 选中的是纸面/实心块，把 FRAME_IS_SELECTED 改成 True")
+                    elif rej[3] < 0.05:
+                        print("   density 偏小 → 黑框被割断，把 MEASURED_THRESHOLD 的 lo 调低")
+                else:
+                    print("#%d no cand rng=%s fps=%d" % (frame, blob_range,
+                                                         int(fps.fps())))
+
+            # ================= 4. 串口输出 =================
+            if uart is not None:
+                ok = (locked and corners is not None)
+                if UART_MODE == 0:
+                    # 二进制帧：发给 STM32
+                    if frame % SEND_EVERY == 0:
+                        send_frame(ok, DETECT_WIDTH, DETECT_HEIGHT,
+                                   corners if ok else None)
+                else:
+                    # 文本帧：电脑串口助手直接看
+                    if frame % ASCII_EVERY == 0:
+                        send_ascii(ok, DETECT_WIDTH, DETECT_HEIGHT,
+                                   corners if ok else None)
+
+        except KeyboardInterrupt as e:
+            print("user stop: ", e)
+            break
+        except BaseException as e:
+            show_exc(e)
+            break
+
+
+def main():
+    os.exitpoint(os.EXITPOINT_ENABLE)
+    camera_is_init = False
+    try:
+        print("camera init")
+        build_ranges()
+        camera_init()
+        camera_is_init = True
+        uart_init()
+        print("camera capture, display = %dx%d" % (display_w, display_h))
+        capture_picture()
+    except Exception as e:
+        show_exc(e)
+    finally:
+        uart_deinit()
+        if camera_is_init:
+            print("camera deinit")
+            camera_deinit()
+
+
+if __name__ == "__main__":
+    main()
+
+

@@ -1,0 +1,17 @@
+﻿# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# 下载残片
+*.baiduyun.p.downloading
+
+# 中间试验工程（不纳入版本管理）
+STM32_PUL_WHILE_RCT6/
+STM32_PUL_WHILE_RCT6_DIAG/
+参考_Arduino脉冲例程/
+
+# 系统文件
+Thumbs.db
+desktop.ini
+.DS_Store

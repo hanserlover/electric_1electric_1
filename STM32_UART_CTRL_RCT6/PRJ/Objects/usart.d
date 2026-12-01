@@ -1,0 +1,14 @@
+.\objects\usart.o: ..\DRIVERS\usart.c
+.\objects\usart.o: ..\DRIVERS\usart.h
+.\objects\usart.o: ..\CMSIS\stm32f10x.h
+.\objects\usart.o: ..\CMSIS\core_cm3.h
+.\objects\usart.o: E:\keil5\ARM\ARMCC\Bin\..\include\stdint.h
+.\objects\usart.o: ..\CMSIS\system_stm32f10x.h
+.\objects\usart.o: ..\APP\stm32f10x_conf.h
+.\objects\usart.o: E:\keil5\ARM\ARMCC\Bin\..\include\stdbool.h
+.\objects\usart.o: ..\LIB\STM32F10x_StdPeriph_Lib_V3.5.0\inc\stm32f10x_dma.h
+.\objects\usart.o: ..\CMSIS\stm32f10x.h
+.\objects\usart.o: ..\LIB\STM32F10x_StdPeriph_Lib_V3.5.0\inc\stm32f10x_gpio.h
+.\objects\usart.o: ..\LIB\STM32F10x_StdPeriph_Lib_V3.5.0\inc\stm32f10x_rcc.h
+.\objects\usart.o: ..\LIB\STM32F10x_StdPeriph_Lib_V3.5.0\inc\stm32f10x_usart.h
+.\objects\usart.o: ..\LIB\STM32F10x_StdPeriph_Lib_V3.5.0\inc\misc.h

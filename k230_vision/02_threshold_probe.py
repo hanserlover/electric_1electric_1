@@ -1,0 +1,320 @@
+﻿# -*- coding: utf-8 -*-
+# 阈值验证 + 定尺寸参数（配合 01_black_frame_roi.py 用）
+#
+# 结构照 CanMV 官方示例写：
+#   resources/examples/09-Color-Tracking/image_histogram_info.py
+#   resources/examples/11-Feature-Detection/find_blobs.py
+#
+# 你已经量到灰度阈值了，这个脚本不再扫描阈值，只做两件事：
+#   1. 把那个阈值下的二值图显示出来，肉眼确认黑胶布是不是一个「干净的环」
+#      （不是实心块、不是碎成几段）；
+#   2. 打印所有候选块的 w/h/pixels/density，并按主程序的判据标 PASS/fail，
+#      据此定 BOX_SIDE_MIN / BLACK_PIXELS_MIN / HOLLOW_MIN / HOLLOW_MAX。
+#
+# 尺度与主程序完全一致（同样缩 COARSE_SCALE 倍），所以数字可以直接抄。
+#
+# 注意显示用的极向与主程序相反：
+#   这里 binary (56,255) 让「黑胶布变白」方便你看；
+#   主程序为了让 find_rects 找暗块，用的是 binary (0,55) 让黑胶布变暗。
+#   两者等价，只是观看习惯。
+import time, os, gc, sys
+
+from media.sensor import *
+from media.display import *
+from media.media import *
+
+# ============================================================
+# 1. 显示模式：与主程序保持一致
+# ============================================================
+DISPLAY_MODE = "HDMI"      # "HDMI" / "LCD" / "VIRT"
+
+# ============================================================
+# 2. 采集参数（必须与 01_black_frame_roi.py 相同）
+# ============================================================
+DETECT_WIDTH = ALIGN_UP(1920, 16)
+DETECT_HEIGHT = 1080
+COARSE_SCALE = 2
+COARSE_W = ALIGN_UP(DETECT_WIDTH // COARSE_SCALE, 16)
+COARSE_H = DETECT_HEIGHT // COARSE_SCALE
+
+# ============================================================
+# 3. 你实测的灰度阈值（与主程序一致）
+# ============================================================
+MEASURED_THRESHOLD = (56, 255)
+# 实测二值图里 (56,255) 选中的是纸面/亮背景，黑胶布比它暗（L < 56）
+FRAME_IS_SELECTED = False
+
+# ============================================================
+# 4. 待标定的判据（默认值已按实测填好，与主程序一致）
+# ============================================================
+SCAN_PIXELS_MIN = 100      # 这里故意放宽，先看全貌
+BOX_SIDE_MIN = 150
+BLACK_PIXELS_MIN = 8600
+HOLLOW_MIN = 0.058
+HOLLOW_MAX = 0.259
+ASPECT_MIN = 0.30
+
+REPORT_EVERY = 20          # 每 N 帧打印一次
+MAX_LIST = 6               # 每次最多列几个块
+
+sensor = None
+display_w = 800
+display_h = 480
+blob_range = (0, 80)
+dark_range = (80, 255)
+
+
+def build_ranges():
+    global blob_range, dark_range
+    lo, hi = MEASURED_THRESHOLD
+    if lo > 0:
+        other = (0, lo - 1)
+    elif hi < 255:
+        other = (hi + 1, 255)
+    else:
+        other = (lo, hi)
+    if FRAME_IS_SELECTED:
+        blob_range, dark_range = (lo, hi), other
+    else:
+        blob_range, dark_range = other, (lo, hi)
+    print("[range] 黑胶布 =", blob_range, "  背景 =", dark_range)
+
+
+def show_exc(e):
+    """打印异常；有些固件（0.4.0）没有 sys.print_exception，做三层兜底"""
+    try:
+        sys.print_exception(e)
+        return
+    except BaseException:
+        pass
+    try:
+        import traceback
+        traceback.print_exception(e)
+        return
+    except BaseException:
+        pass
+    print("EXC:", e)
+
+
+def align16(v):
+    """K230 要求图像宽度是 8 的倍数，统一向下对齐到 16"""
+    v = int(v)
+    if v < 16:
+        return 16
+    return (v // 16) * 16
+
+
+def camera_init():
+    global sensor, display_w, display_h
+
+    if DISPLAY_MODE == "HDMI":
+        display_w, display_h = 1920, 1080
+        Display.init(Display.LT9611, width=display_w, height=display_h, to_ide=True)
+    elif DISPLAY_MODE == "LCD":
+        display_w, display_h = 800, 480
+        Display.init(Display.ST7701, width=display_w, height=display_h, to_ide=True)
+    else:
+        display_w, display_h = 800, 480
+        Display.init(Display.VIRT, width=display_w, height=display_h, to_ide=True)
+
+    sensor = Sensor(width=DETECT_WIDTH, height=DETECT_HEIGHT)
+    sensor.reset()
+    sensor.set_framesize(width=DETECT_WIDTH, height=DETECT_HEIGHT, chn=CAM_CHN_ID_0)
+    sensor.set_pixformat(Sensor.RGB565, chn=CAM_CHN_ID_0)
+
+    # 画面偏暗时打开固定曝光（单位 us）
+    # sensor.auto_exposure(False)
+    # sensor.exposure(20000)
+
+    MediaManager.init()
+    sensor.run()
+
+
+def camera_deinit():
+    global sensor
+    if isinstance(sensor, Sensor):
+        sensor.stop()
+    Display.deinit()
+    os.exitpoint(os.EXITPOINT_ENABLE_SLEEP)
+    time.sleep_ms(100)
+    MediaManager.deinit()
+
+
+def collect_blobs(gray):
+    """把所有够大的小黑胶布块捞出来，按面积从大到小排好"""
+    out = []
+    for b in gray.find_blobs([blob_range],
+                             pixels_threshold=SCAN_PIXELS_MIN,
+                             area_threshold=SCAN_PIXELS_MIN):
+        w = b.w()
+        h = b.h()
+        if w < 20 or h < 20:
+            continue
+        px = b.pixels()
+        out.append({"x": b.x(), "y": b.y(), "w": w, "h": h,
+                    "px": px, "d": px / float(w * h)})
+    out.sort(key=lambda v: -(v["w"] * v["h"]))
+    return out
+
+
+def check(bl):
+    """按主程序判据判定，返回 (是否通过, 原因)"""
+    w, h, d = bl["w"], bl["h"], bl["d"]
+    if w < BOX_SIDE_MIN or h < BOX_SIDE_MIN:
+        return False, "side<%d" % BOX_SIDE_MIN
+    if min(w, h) < max(w, h) * ASPECT_MIN:
+        return False, "aspect"
+    if bl["px"] < BLACK_PIXELS_MIN:
+        return False, "px<%d" % BLACK_PIXELS_MIN
+    if d < HOLLOW_MIN:
+        return False, "den<%.2f 太细" % HOLLOW_MIN
+    if d > HOLLOW_MAX:
+        return False, "den>%.2f 实心" % HOLLOW_MAX
+    return True, "PASS"
+
+
+def print_report(blobs, gray_w, gray_h):
+    print("--------------------------------------------------")
+    print("[尺度] %dx%d" % (gray_w, gray_h))
+    print("[阈值] 黑胶布 =", blob_range)
+    if not blobs:
+        print("[结果] 这个阈值下一个块都没有。检查：")
+        print("       1) 靶纸在画面里吗（占 1/4~1/2）")
+        print("       2) 光照是否稳定（打光前后阈值会变）")
+        print("       3) MEASURED_THRESHOLD 是否填错")
+        print("==================================================")
+        return
+
+    print("[候选] 共 %d 个块，按面积排序：" % len(blobs))
+    shown = 0
+    passed = None
+    for bl in blobs:
+        ok, why = check(bl)
+        if ok and passed is None:
+            passed = bl
+        shown += 1
+        if shown > MAX_LIST:
+            print("       ...")
+            break
+        print("       w=%3d h=%3d px=%6d den=%.3f  %s" % (
+            bl["w"], bl["h"], bl["px"], bl["d"], why))
+
+    if passed is None:
+        print("")
+        print("[结果] 没有块通过判据，按上面 den 的值判断原因：")
+        print("       den 都接近 1   → 选中的是纸面/实心块，把 FRAME_IS_SELECTED 改成 True")
+        print("       den 都小于 0.05 → 黑框被割断，把 MEASURED_THRESHOLD 的 lo 调低")
+        print("       块太少/太小    → 靶纸离得太远，或画面太暗")
+        print("==================================================")
+        return
+
+    print("")
+    print("======== 抄到 01_black_frame_roi.py 第 3、4 节 ========")
+    print("MEASURED_THRESHOLD = %s" % (str(MEASURED_THRESHOLD),))
+    print("FRAME_IS_SELECTED = %s" % ("True" if FRAME_IS_SELECTED else "False"))
+    print("BOX_SIDE_MIN = %d" % max(20, int(min(passed["w"], passed["h"]) * 0.35)))
+    print("BLACK_PIXELS_MIN = %d" % max(150, int(passed["px"] * 0.20)))
+    print("HOLLOW_MIN = %.3f" % max(0.02, round(passed["d"] * 0.4, 3)))
+    print("HOLLOW_MAX = %.3f" % min(0.50, round(passed["d"] * 1.8, 3)))
+    print("（实测 w=%d h=%d pixels=%d density=%.3f）" % (
+        passed["w"], passed["h"], passed["px"], passed["d"]))
+    print("（尺寸阈值取实测的 35%/20%，靶纸放远检不到时继续调小）")
+    print("======================================================")
+
+
+def capture_picture():
+    global sensor
+
+    fps = time.clock()
+    frame = 0
+    blobs = []
+    best = None
+
+    while True:
+        fps.tick()
+        try:
+            os.exitpoint()
+            img = sensor.snapshot()
+
+            # 与主程序同一尺度：先缩再灰度。
+            # 用 x_size/y_size 指定目标尺寸 —— CanMV 的 x_scale 是「目标 = 源 × scale」，
+            # 写 x_scale=2 会把图放大 2 倍（3840x2160），正好反了。
+            gray = img.copy(x_size=COARSE_W, y_size=COARSE_H)
+            gray = gray.to_grayscale(copy=True)
+
+            if frame % REPORT_EVERY == 0:
+                blobs = collect_blobs(gray)
+                best = None
+                for bl in blobs:
+                    ok, why = check(bl)
+                    if ok:
+                        best = bl
+                        break
+                print_report(blobs, gray.width(), gray.height())
+
+            # ---------- 显示二值图：白色 = 黑胶布 ----------
+            binimg = gray.copy()
+            binimg.binary([blob_range])       # 显示用：黑胶布变白，方便核对
+
+            s = min(display_w / float(binimg.width()),
+                    display_h / float(binimg.height()))
+            out_w = align16(max(16, int(binimg.width() * s)))
+            out_h = max(16, int(binimg.height() * s))
+            out = binimg.copy(x_size=out_w, y_size=out_h)
+
+            if best is not None:
+                out.draw_rectangle(int(best["x"] * s), int(best["y"] * s),
+                                   max(2, int(best["w"] * s)),
+                                   max(2, int(best["h"] * s)),
+                                   color=(255, 0, 0), thickness=3)
+            out.draw_string_advanced(8, 8, 30, "L %d~%d" % (blob_range[0], blob_range[1]),
+                                     color=(255, 255, 0))
+            if best is not None:
+                out.draw_string_advanced(8, 46, 22,
+                                         "w=%d h=%d" % (best["w"], best["h"]),
+                                         color=(0, 255, 0))
+                out.draw_string_advanced(8, 72, 22,
+                                         "px=%d den=%.3f" % (best["px"], best["d"]),
+                                         color=(0, 255, 0))
+            else:
+                out.draw_string_advanced(8, 46, 22, "NO PASS", color=(255, 60, 60))
+
+            Display.show_image(out, x=(display_w - out_w) // 2,
+                               y=(display_h - out_h) // 2)
+
+            out = None
+            binimg = None
+            gray = None
+            img = None
+            gc.collect()
+
+            frame += 1
+
+        except KeyboardInterrupt as e:
+            print("user stop: ", e)
+            break
+        except BaseException as e:
+            show_exc(e)
+            break
+
+
+def main():
+    os.exitpoint(os.EXITPOINT_ENABLE)
+    camera_is_init = False
+    try:
+        print("=== 阈值验证 / 定尺寸参数 ===")
+        build_ranges()
+        camera_init()
+        camera_is_init = True
+        capture_picture()
+    except Exception as e:
+        show_exc(e)
+    finally:
+        if camera_is_init:
+            camera_deinit()
+
+
+if __name__ == "__main__":
+    main()
+
+
