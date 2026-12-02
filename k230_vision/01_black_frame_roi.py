@@ -504,8 +504,10 @@ def find_paper_corners(gray, anchor=None):
             work = gray.copy(roi=(x0, y0, x1 - x0, y1 - y0))
 
     total = float(gray.width() * gray.height())
-    best = None
-    best_area = 0
+    # 先做便宜的筛选（尺寸/面积/长宽比），把候选按面积排序；
+    # has_dark_border 要再跑一次 find_blobs，是这条链路里最贵的一步，
+    # 只对前 2 个候选验证就够，不必每个都验。
+    cands = []
     for b in work.find_blobs([PAPER_RANGE],
                              pixels_threshold=int(total * PAPER_AREA_MIN * 0.5),
                              area_threshold=int(total * PAPER_AREA_MIN * 0.5)):
@@ -519,12 +521,17 @@ def find_paper_corners(gray, anchor=None):
         asp = max(w, h) / float(min(w, h))
         if asp < PAPER_ASPECT_MIN or asp > PAPER_ASPECT_MAX:
             continue
+        cands.append((area, b))
+    if not cands:
+        return None, None
+    cands.sort(key=lambda v: -v[0])
+
+    best = None
+    for _area, b in cands[:2]:
         # 必须有黑框包围 —— 白墙虽然也亮，但外围没有胶布
-        if not has_dark_border(gray, b, win_x, win_y):
-            continue
-        if area > best_area:
-            best_area = area
+        if has_dark_border(gray, b, win_x, win_y):
             best = b
+            break
     if best is None:
         return None, None
     cs = best.min_corners()
@@ -758,9 +765,10 @@ def capture_picture():
             warm = (frame <= WARMUP_FRAMES)
 
             # ---------- 0. 激光光斑 ----------
-            if SPOT_ENABLE:
+            # 每 2 帧检测一次：光斑位置不会突变，降频省下的时间很可观
+            if SPOT_ENABLE and (frame % 2 == 0):
                 spot = find_laser_spot(img)
-            else:
+            elif not SPOT_ENABLE:
                 spot = None
 
             # ================= 1. 找框 / 精定位 =================
