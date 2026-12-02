@@ -21,7 +21,7 @@ from machine import FPIOA, UART
 # ============================================================
 # 1. 显示模式：三选一
 # ============================================================
-DISPLAY_MODE = "HDMI"      # "HDMI"（LT9611，1080P）/ "LCD"（ST7701，800x480）/ "VIRT"（只用 IDE）
+DISPLAY_MODE = "VIRT"      # VIRT=画面推到 IDE 帧缓冲（调试首选）；HDMI/LCD 需接实际屏幕
 
 # ============================================================
 # 2. 采集参数
@@ -712,6 +712,9 @@ def capture_picture():
                                          color=(255, 255, 0))
                 Display.show_image(out, x=(display_w - out_w) // 2,
                                    y=(display_h - out_h) // 2)
+                if frame <= 3:
+                    print("[show] locked out=%dx%d -> screen %dx%d  %s" % (
+                        out_w, out_h, display_w, display_h, tag))
             else:
                 # 未锁定：显示全图
                 s = min(display_w / float(DETECT_WIDTH), display_h / float(DETECT_HEIGHT))
@@ -733,6 +736,9 @@ def capture_picture():
                                          color=(255, 200, 0) if warm else (255, 60, 60))
                 Display.show_image(out, x=(display_w - out_w) // 2,
                                    y=(display_h - out_h) // 2)
+                if frame <= 3:
+                    print("[show] search out=%dx%d -> screen %dx%d" % (
+                        out_w, out_h, display_w, display_h))
 
             out = None
             img = None
