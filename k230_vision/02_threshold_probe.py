@@ -67,6 +67,7 @@ HOLLOW_MAX = 0.259
 ASPECT_MIN = 0.30
 
 REPORT_EVERY = 20          # 每 N 帧打印一次
+SCAN_AT_FRAME = 15             # 第几帧开始扫描（等曝光稳定，否则二值图是乱的）
 MAX_LIST = 6               # 每次最多列几个块
 
 sensor = None
@@ -233,17 +234,21 @@ def scan_threshold(gray):
             here = None
             here_score = 1e9
             for b in binimg.find_blobs([(255, 255)],
-                                       pixels_threshold=SCAN_PIXELS_MIN,
-                                       area_threshold=SCAN_PIXELS_MIN):
+                                       pixels_threshold=60,
+                                       area_threshold=60):
                 bw = b.w()
                 bh = b.h()
-                if bw < 20 or bh < 20:
+                # 太小的一律不看：噪点、纹理碎块
+                if bw < 40 or bh < 40:
                     continue
                 px = b.pixels()
                 den = px / float(bw * bh)
                 asp = max(bw, bh) / float(min(bw, bh))
                 score = (abs(den - TARGET_DEN) * 10.0 +
                          abs(asp - TARGET_ASPECT) * 2.0)
+                # 尺寸惩罚：越小的框越可能是噪声/纹理，给它加罚分
+                if min(bw, bh) < 80:
+                    score += 3.0
                 if score < here_score:
                     here_score = score
                     here = (lo, bw, bh, px, den, asp, score)
@@ -341,8 +346,10 @@ def capture_picture():
             gray = img.copy(x_size=COARSE_W, y_size=COARSE_H)
             gray = gray.to_grayscale(copy=True)
 
+            if frame == SCAN_AT_FRAME:
+                scan_threshold(gray)          # 等画面稳定后再扫
+
             if frame % REPORT_EVERY == 0:
-                scan_threshold(gray)          # 第一帧自动扫一遍阈值
                 blobs = collect_blobs(gray)
                 best = None
                 for bl in blobs:
