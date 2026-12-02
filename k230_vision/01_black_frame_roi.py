@@ -92,7 +92,11 @@ SPOT_THRESHOLD = (55, 100, -45, 35, -90, -20)
 SPOT_PIXELS_MIN = 3           # 光斑只有几个像素，门槛要低
 
 PAPER_FIRST = True
-PAPER_RANGE = (49, 162)        # 现场阈值编辑器实测：纸面落在 49~162，黑框 <49
+# 纸面阈值：6 元组 = LAB (L_min,L_max, A_min,A_max, B_min,B_max)
+#   亮度 49~162（现场实测）
+#   A/B 都限制在 ±18 内 -> 只选「中性色」，把高饱和的黄色柜子、蓝色激光排除掉。
+#   只给灰度范围时，黄色柜子的灰度也落在 100~150，会被一起选中并抢走。
+PAPER_RANGE = (49, 162, -18, 18, -18, 18)
 PAPER_ASPECT_MIN = 1.05        # 长宽比下限（A4 竖放 1.414 / 横放 0.707）
 PAPER_ASPECT_MAX = 2.00
 PAPER_AREA_MIN = 0.010         # 纸面至少占画面 1%
