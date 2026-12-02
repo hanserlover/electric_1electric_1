@@ -71,7 +71,11 @@ RECT_THRESHOLD = 5000      # find_rects 梯度门限（仅备用方案用）
 LOST_MAX = 10              # 连续丢失多少帧后解锁重搜
 
 JUMP_RATIO = 0.20         # 新四点相对上一帧跳变超过平均边长的 20% 就沿用上一帧
-PRINT_EVERY = 10           # 每 N 帧打印一次
+PRINT_EVERY = 10
+# 显示刷新间隔：show_image 640x480 约 10~15ms，是每帧最大的单项开销。
+# 改成 2 表示每 2 帧刷一次画面 —— 识别照常每帧跑，fps 会明显上去，
+# 代价是画面看起来略卡（但读数是每帧都在更新的）。
+SHOW_EVERY = 2             # 每 N 帧刷新一次显示（识别仍每帧跑）
 WARMUP_FRAMES = 20         # 前 N 帧只显示不检测，等自动曝光稳定
 # 黑框最多占画面多少面积。
 # 实测两种情况：真框 den=0.15 时可达 941x782 = 35%（纸离得近）；
@@ -1090,8 +1094,9 @@ def capture_picture():
                                              ("spot(%d,%d)" % (spot[0], spot[1]))
                                              if spot else "no-spot"),
                                          color=(255, 255, 0))
-                Display.show_image(out, x=(display_w - out_w) // 2,
-                                   y=(display_h - out_h) // 2)
+                if frame % SHOW_EVERY == 0:
+                    Display.show_image(out, x=(display_w - out_w) // 2,
+                                       y=(display_h - out_h) // 2)
                 if frame <= 3:
                     print("[show] locked out=%dx%d -> screen %dx%d  %s" % (
                         out_w, out_h, display_w, display_h, tag))
@@ -1114,8 +1119,9 @@ def capture_picture():
                                          "WARMUP %d" % (WARMUP_FRAMES - frame)
                                          if warm else "SEARCH FRAME",
                                          color=(255, 200, 0) if warm else (255, 60, 60))
-                Display.show_image(out, x=(display_w - out_w) // 2,
-                                   y=(display_h - out_h) // 2)
+                if frame % SHOW_EVERY == 0:
+                    Display.show_image(out, x=(display_w - out_w) // 2,
+                                       y=(display_h - out_h) // 2)
                 if frame <= 3:
                     print("[show] search out=%dx%d -> screen %dx%d" % (
                         out_w, out_h, display_w, display_h))
