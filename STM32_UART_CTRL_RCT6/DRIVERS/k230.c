@@ -140,7 +140,7 @@ void USART2_IRQHandler(void)
 
 /**
 	*	@brief		向 K230 发单字节命令（USART2_TX -> K230 的 RX）
-	*	@param		cmd：'S'(0x53) 开始发送 / 'P'(0x50) 暂停发送
+	*	@param		cmd：K230_CMD_START / K230_CMD_PAUSE / K230_CMD_REBOOT
 	*	@retval		无
 	*/
 void k230_send_cmd(uint8_t cmd)

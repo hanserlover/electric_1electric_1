@@ -156,6 +156,7 @@ SEND_EVERY = 1
 # ---- STM32 命令 ----
 # STM32 通过同一路 UART 的反向线（K230 GPIO6 <- STM32 PA2）发单字节命令：
 #   'S' (0x53) 开始发送    'P' (0x50) 暂停发送
+#   'R' (0x52) 软复位：重启 K230（重新执行初始化，约 3~5 秒）
 # 上电默认处于「运行」状态，收到 'P' 才停，这样即使命令线没接也能正常工作。
 CMD_ENABLE = True
 CMD_CHECK_EVERY = 5            # 每 N 帧查一次串口有无命令             # 二进制模式下每 N 帧发一帧
@@ -811,6 +812,11 @@ def capture_picture():
                                 if running:
                                     print("[cmd] PAUSE")
                                 running = False
+                            elif _b == 0x52:            # 'R' 软复位
+                                print("[cmd] REBOOT ...")
+                                time.sleep_ms(50)
+                                import machine
+                                machine.reset()
                 except BaseException:
                     pass
 

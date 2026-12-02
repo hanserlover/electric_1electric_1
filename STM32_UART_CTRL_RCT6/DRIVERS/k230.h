@@ -49,8 +49,14 @@ extern volatile uint32_t    g_k230_frames;	// 累计有效帧数（调试用）
 void     k230_init(void);			// USART2 + PA2/PA3 + RX 中断
 void     k230_poll_ms(void);		// 主循环里每 1ms 调一次，用于超时判断
 bool     k230_data_valid(void);		// 带超时判断的可用性
-/* 向 K230 发单字节命令：'S'=0x53 开始发送，'P'=0x50 暂停发送 */
+/* 向 K230 发单字节命令
+ *   'S'=0x53 开始发送   'P'=0x50 暂停发送   'R'=0x52 软复位(重启 K230)
+ */
 void     k230_send_cmd(uint8_t cmd);
+
+#define K230_CMD_START   'S'
+#define K230_CMD_PAUSE   'P'
+#define K230_CMD_REBOOT  'R'
 
 uint16_t k230_norm_cx(void);	/* 黑框中点 X 归一化 0~1000 */
 uint16_t k230_norm_cy(void);	/* 黑框中点 Y 归一化 0~1000 */
