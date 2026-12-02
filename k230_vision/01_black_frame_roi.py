@@ -71,7 +71,14 @@ LOST_MAX = 10              # 连续丢失多少帧后解锁重搜
 JUMP_RATIO = 0.20         # 新四点相对上一帧跳变超过平均边长的 20% 就沿用上一帧
 PRINT_EVERY = 10           # 每 N 帧打印一次
 WARMUP_FRAMES = 20         # 前 N 帧只显示不检测，等自动曝光稳定
-MAX_BOX_RATIO = 0.70       # 框占画面面积上限，超过就认为黑框和暗背景粘在一起了
+MAX_BOX_RATIO = 0.70
+
+# 中心区域先验：靶纸一定在画面中间，四周的暗背景（桌椅/柜子）
+# 灰度和黑胶布重叠，靠阈值分不开，只能靠位置排除。
+# 只接受「中心落在画面中央 CENTER_W x CENTER_H 范围内」的候选框。
+CENTER_PRIOR = True
+CENTER_W = 0.60                # 中心区宽度占比
+CENTER_H = 0.70                # 中心区高度占比       # 框占画面面积上限，超过就认为黑框和暗背景粘在一起了
 
 # ============================================================
 # 6. 性能（帧率）
@@ -365,6 +372,15 @@ def find_black_box(gray):
     best_area = 0
     rej = None
     rej_area = 0
+    # 中心区域先验：只考虑中心落在中央区域的候选。
+    # 四周的暗背景（桌椅、柜子）灰度和黑胶布重叠，阈值分不开，
+    # 但位置分得开 —— 靶纸永远在画面中间。
+    if CENTER_PRIOR:
+        cx_lo = COARSE_W * (0.5 - CENTER_W * 0.5)
+        cx_hi = COARSE_W * (0.5 + CENTER_W * 0.5)
+        cy_lo = COARSE_H * (0.5 - CENTER_H * 0.5)
+        cy_hi = COARSE_H * (0.5 + CENTER_H * 0.5)
+
     for b in gray.find_blobs([blob_range],
                              pixels_threshold=BLACK_PIXELS_MIN,
                              area_threshold=BLACK_PIXELS_MIN):
@@ -374,6 +390,14 @@ def find_black_box(gray):
             continue
         if min(w, h) < max(w, h) * ASPECT_MIN:
             continue
+        if CENTER_PRIOR:
+            bcx = b.x() + w * 0.5
+            bcy = b.y() + h * 0.5
+            if bcx < cx_lo or bcx > cx_hi or bcy < cy_lo or bcy > cy_hi:
+                if w * h > rej_area:
+                    rej_area = w * h
+                    rej = (w, h, b.pixels(), b.pixels() / float(w * h))
+                continue
         px = b.pixels()
         d = px / float(w * h)
         # 框太大：黑框和暗背景粘成一片了（把纸挪到画面中间、让四周有亮背景）
