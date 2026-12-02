@@ -97,6 +97,9 @@ PAPER_ASPECT_MIN = 1.05        # 长宽比下限（A4 竖放 1.414 / 横放 0.70
 PAPER_ASPECT_MAX = 2.00
 PAPER_AREA_MIN = 0.010         # 纸面至少占画面 1%
 PAPER_AREA_MAX = 0.22          # 实测真纸面约 6~12%，背景白墙能到 28%，用它分开
+# 有激光点时，只在光斑周围这个半径内找纸（原图尺度）。
+# 打靶时光斑必然落在纸上，用它可以完全排除画面里其它亮目标的干扰。
+PAPER_SEARCH_R = 170
 TAPE_RATIO = 0.0476            # 胶布 10mm / 纸宽 210mm
 DARK_RANGE = (0, 60)           # 黑胶布的灰度区间（判"有没有框"用）
 RING_RATIO = 0.10              # 检查外围暗框时向外扩多少
@@ -406,7 +409,7 @@ def order_pts(pts):
     return [bottom[0], bottom[1], top[1], top[0]]
 
 
-def has_dark_border(gray, b):
+def has_dark_border(gray, b, off_x=0, off_y=0):
     """
     检查一个亮块外围是否被暗框包围。
 
@@ -414,7 +417,7 @@ def has_dark_border(gray, b):
     判据：外扩一圈后的区域里，暗像素总数 / 周长 >= MIN_DARK_PER_PERIM。
     胶布宽约 14px（1920 尺度），所以真框这个比值应该明显大于 2。
     """
-    x, y, w, h = b.x(), b.y(), b.w(), b.h()
+    x, y, w, h = b.x() + off_x, b.y() + off_y, b.w(), b.h()
     pad = int(max(w, h) * RING_RATIO)
     x0 = max(0, x - pad)
     y0 = max(0, y - pad)
@@ -464,20 +467,35 @@ def find_laser_spot(img):
     return (best.cx(), best.cy(), best.pixels())
 
 
-def find_paper_corners(gray):
+def find_paper_corners(gray, anchor=None):
     """
     找白纸并直接给出黑框四角，返回 (四点, (x,y,w,h)) 或 (None, None)。
 
-    为什么找纸不找框：黑胶布的灰度和桌椅阴影一样暗（都 <40），
-    任何阈值都分不开；而纸面是画面里最亮的区域，背景里没有第二个，
-    find_blobs 找实心块又很稳。
-    内框(纸面)四角按胶布宽度比例外扩，即得黑框(外框)四角：
-        胶布 10mm / 纸宽 210mm = 4.76%，两侧各一条 -> 放大 1.095 倍
+    anchor=(x,y)：原图坐标的锚点（通常是激光光斑）。给了锚点就只在它周围的
+    窗口里找纸 —— 打靶时光斑必然在纸上，这样能彻底排除画面里其它亮目标的干扰。
     """
+
+    # 有锚点就裁一个搜索窗口，坐标后面再加回偏移
+    win_x = 0
+    win_y = 0
+    work = gray
+    if anchor is not None:
+        r = max(20, PAPER_SEARCH_R // COARSE_SCALE)
+        ax = anchor[0] // COARSE_SCALE
+        ay = anchor[1] // COARSE_SCALE
+        x0 = max(0, ax - r)
+        y0 = max(0, ay - r)
+        x1 = min(gray.width(), ax + r)
+        y1 = min(gray.height(), ay + r)
+        if (x1 - x0) >= 60 and (y1 - y0) >= 60:
+            win_x = x0
+            win_y = y0
+            work = gray.copy(roi=(x0, y0, x1 - x0, y1 - y0))
+
     total = float(gray.width() * gray.height())
     best = None
     best_area = 0
-    for b in gray.find_blobs([PAPER_RANGE],
+    for b in work.find_blobs([PAPER_RANGE],
                              pixels_threshold=int(total * PAPER_AREA_MIN * 0.5),
                              area_threshold=int(total * PAPER_AREA_MIN * 0.5)):
         w = b.w()
@@ -491,7 +509,7 @@ def find_paper_corners(gray):
         if asp < PAPER_ASPECT_MIN or asp > PAPER_ASPECT_MAX:
             continue
         # 必须有黑框包围 —— 白墙虽然也亮，但外围没有胶布
-        if not has_dark_border(gray, b):
+        if not has_dark_border(gray, b, win_x, win_y):
             continue
         if area > best_area:
             best_area = area
@@ -507,8 +525,10 @@ def find_paper_corners(gray):
     k = 1.0 + TAPE_RATIO * 2.0
     out = [[(cx + (p[0] - cx) * k) * COARSE_SCALE,
             (cy + (p[1] - cy) * k) * COARSE_SCALE] for p in pts]
-    box = (best.x() * COARSE_SCALE, best.y() * COARSE_SCALE,
-           best.w() * COARSE_SCALE, best.h() * COARSE_SCALE)
+    off_x = (win_x + best.x()) * COARSE_SCALE
+    off_y = (win_y + best.y()) * COARSE_SCALE
+    out = [[p[0] + win_x * COARSE_SCALE, p[1] + win_y * COARSE_SCALE] for p in out]
+    box = (off_x, off_y, best.w() * COARSE_SCALE, best.h() * COARSE_SCALE)
     return order_pts(out), box
 
 
@@ -743,7 +763,7 @@ def capture_picture():
                 # ---- 白纸优先：纸面最亮，比黑框好认得多 ----
                 paper_done = False
                 if PAPER_FIRST:
-                    pc, pb = find_paper_corners(gray)
+                    pc, pb = find_paper_corners(gray, anchor=spot)
                     # 多帧一致性：单帧误检很常见（背景白墙、反光），
                     # 要求连续几帧的框尺寸接近才认
                     if pc is not None and last_paper is not None:
@@ -816,7 +836,7 @@ def capture_picture():
                 if (hold_corners is None) or (frame % PAPER_UPDATE_EVERY == 0):
                     gray2 = img.copy(x_size=COARSE_W, y_size=COARSE_H)
                     gray2 = gray2.to_grayscale(copy=True)
-                    pc, pb = find_paper_corners(gray2)
+                    pc, pb = find_paper_corners(gray2, anchor=spot)
                     gray2 = None
                     if pc is not None:
                         corners = pc
