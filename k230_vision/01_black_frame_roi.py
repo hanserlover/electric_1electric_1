@@ -89,6 +89,9 @@ PAPER_ASPECT_MAX = 2.00
 PAPER_AREA_MIN = 0.010         # 纸面至少占画面 1%
 PAPER_AREA_MAX = 0.22          # 实测真纸面约 6~12%，背景白墙能到 28%，用它分开
 TAPE_RATIO = 0.0476            # 胶布 10mm / 纸宽 210mm
+DARK_RANGE = (0, 60)           # 黑胶布的灰度区间（判"有没有框"用）
+RING_RATIO = 0.10              # 检查外围暗框时向外扩多少
+MIN_DARK_PER_PERIM = 2.2       # 平均每 1 像素周长至少要有的暗像素数，低了说明没有框
 
 CENTER_PRIOR = True
 CENTER_W = 0.45                # 中心区宽度占比（收紧，排除画面四角的误检）
@@ -379,6 +382,34 @@ def order_pts(pts):
     return [bottom[0], bottom[1], top[1], top[0]]
 
 
+def has_dark_border(gray, b):
+    """
+    检查一个亮块外围是否被暗框包围。
+
+    真靶纸的纸面外面一定有一圈黑胶布；白墙、亮桌面虽然也亮，但外围没有框。
+    判据：外扩一圈后的区域里，暗像素总数 / 周长 >= MIN_DARK_PER_PERIM。
+    胶布宽约 14px（1920 尺度），所以真框这个比值应该明显大于 2。
+    """
+    x, y, w, h = b.x(), b.y(), b.w(), b.h()
+    pad = int(max(w, h) * RING_RATIO)
+    x0 = max(0, x - pad)
+    y0 = max(0, y - pad)
+    x1 = min(gray.width(), x + w + pad)
+    y1 = min(gray.height(), y + h + pad)
+    if (x1 - x0) < 30 or (y1 - y0) < 30:
+        return False
+    sub = gray.copy(roi=(x0, y0, x1 - x0, y1 - y0))
+    dark_px = 0
+    for db in sub.find_blobs([DARK_RANGE],
+                             pixels_threshold=40,
+                             area_threshold=40):
+        dark_px += db.pixels()
+    perim = 2.0 * ((x1 - x0) + (y1 - y0))
+    if perim < 1.0:
+        return False
+    return (dark_px / perim) >= MIN_DARK_PER_PERIM
+
+
 def find_paper_corners(gray):
     """
     找白纸并直接给出黑框四角，返回 (四点, (x,y,w,h)) 或 (None, None)。
@@ -404,6 +435,9 @@ def find_paper_corners(gray):
             continue
         asp = max(w, h) / float(min(w, h))
         if asp < PAPER_ASPECT_MIN or asp > PAPER_ASPECT_MAX:
+            continue
+        # 必须有黑框包围 —— 白墙虽然也亮，但外围没有胶布
+        if not has_dark_border(gray, b):
             continue
         if area > best_area:
             best_area = area
@@ -868,7 +902,8 @@ def capture_picture():
 
             out = None
             img = None
-            gc.collect()
+            if frame % 5 == 0:
+                gc.collect()
 
             # ================= 3. 日志 =================
             if frame == 1 or frame % PRINT_EVERY == 0:
