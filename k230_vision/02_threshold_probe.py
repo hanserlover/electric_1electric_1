@@ -40,7 +40,7 @@ COARSE_H = DETECT_HEIGHT // COARSE_SCALE
 # ============================================================
 # 3. 你实测的灰度阈值（与主程序一致）
 # ============================================================
-MEASURED_THRESHOLD = (115, 255)   # 现场自动扫描结果：lo=115 时 den=0.131（比 56 时的 0.083 好 58%）
+MEASURED_THRESHOLD = (70, 255)    # 与 01 保持一致
 # 实测二值图里 (56,255) 选中的是纸面/亮背景，黑胶布比它暗（L < 56）
 FRAME_IS_SELECTED = False
 
@@ -60,10 +60,10 @@ TARGET_ASPECT = 1.414          # A4 长宽比
 SCANNED = False
 SCAN_BEST = None               # (lo, w, h, px, den, asp, score)
 
-BOX_SIDE_MIN = 150
-BLACK_PIXELS_MIN = 8600
-HOLLOW_MIN = 0.058
-HOLLOW_MAX = 0.259
+BOX_SIDE_MIN = 36
+BLACK_PIXELS_MIN = 256
+HOLLOW_MIN = 0.050
+HOLLOW_MAX = 0.310
 ASPECT_MIN = 0.30
 
 REPORT_EVERY = 20          # 每 N 帧打印一次
