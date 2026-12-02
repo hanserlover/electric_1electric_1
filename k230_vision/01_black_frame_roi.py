@@ -104,6 +104,9 @@ PAPER_AREA_MAX = 0.22          # 实测真纸面约 6~12%，背景白墙能到 2
 # 有激光点时，只在光斑周围这个半径内找纸（原图尺度）。
 # 打靶时光斑必然落在纸上，用它可以完全排除画面里其它亮目标的干扰。
 PAPER_SEARCH_R = 170
+# 是否用光斑位置限定找纸范围。关掉就是全图搜索（LAB 判据已能排除彩色干扰，
+# 但背景若有别的白色大块仍可能误选）。
+USE_SPOT_ANCHOR = False
 # 四角指数平滑：新值 = 旧值*ALPHA + 本次*(1-ALPHA)。
 # 单帧检测有 1~3 像素噪声，平滑后肉眼几乎看不出跳动。
 # 越大越稳但跟随越慢：0.65 在 40fps 下约 0.1 秒收敛。
@@ -113,7 +116,7 @@ DARK_RANGE = (0, 60)           # 黑胶布的灰度区间（判"有没有框"用
 RING_RATIO = 0.10              # 检查外围暗框时向外扩多少
 MIN_DARK_PER_PERIM = 2.2       # 平均每 1 像素周长至少要有的暗像素数，低了说明没有框
 
-CENTER_PRIOR = True
+CENTER_PRIOR = False   # 位置先验，先关掉试试全图识别
 CENTER_W = 0.45                # 中心区宽度占比（收紧，排除画面四角的误检）
 CENTER_H = 0.55                # 中心区高度占比（收紧）
 
@@ -771,7 +774,7 @@ def capture_picture():
                 # ---- 白纸优先：纸面最亮，比黑框好认得多 ----
                 paper_done = False
                 if PAPER_FIRST:
-                    pc, pb = find_paper_corners(gray, anchor=spot)
+                    pc, pb = find_paper_corners(gray, anchor=(spot if USE_SPOT_ANCHOR else None))
                     # 多帧一致性：单帧误检很常见（背景白墙、反光），
                     # 要求连续几帧的框尺寸接近才认
                     if pc is not None and last_paper is not None:
@@ -844,7 +847,7 @@ def capture_picture():
                 if (hold_corners is None) or (frame % PAPER_UPDATE_EVERY == 0):
                     gray2 = img.copy(x_size=COARSE_W, y_size=COARSE_H)
                     gray2 = gray2.to_grayscale(copy=True)
-                    pc, pb = find_paper_corners(gray2, anchor=spot)
+                    pc, pb = find_paper_corners(gray2, anchor=(spot if USE_SPOT_ANCHOR else None))
                     gray2 = None
                     if pc is not None:
                         # 指数平滑：抑制单帧检测噪声，避免绿框抖动
