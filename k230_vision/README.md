@@ -17,6 +17,7 @@ k230_vision/
 ├─ 02_threshold_probe.py     验证阈值 + 定尺寸参数
 ├─ 03_kmodel_probe.py        量 kmodel 的输入输出（YOLO 备用，当前未使用）
 ├─ PROTOCOL.md               K230 → STM32 串口协议 + STM32 参考代码
+├─ TECH_DECISION.md          ★ 方案选型：灰度阈值 vs YOLO 的结论与理由
 ├─ deprecated/               已放弃的 YOLO 路线，仅留档
 └─ tools/                    PC 端离线自检
 ```
