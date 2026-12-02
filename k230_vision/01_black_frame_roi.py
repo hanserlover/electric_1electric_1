@@ -726,6 +726,12 @@ def capture_picture():
             frame += 1
             warm = (frame <= WARMUP_FRAMES)
 
+            # ---------- 0. 激光光斑 ----------
+            if SPOT_ENABLE:
+                spot = find_laser_spot(img)
+            else:
+                spot = None
+
             # ================= 1. 找框 / 精定位 =================
             if (not locked) and (not warm):
                 # 先缩小再灰度，比「整图灰度再缩小」快 4 倍。
@@ -925,8 +931,16 @@ def capture_picture():
                         out.draw_string_advanced(cl(px + 12, 0, out_w - 50),
                                                  cl(py - 30, 0, out_h - 30),
                                                  24, "P" + str(i + 1), color=(255, 255, 0))
+                if spot is not None:
+                    spx = cl(int((spot[0] - ox) * sx), 2, out_w - 3)
+                    spy = cl(int((spot[1] - oy) * sy), 2, out_h - 3)
+                    out.draw_circle(spx, spy, 12, color=(0, 255, 255), thickness=3)
+                    out.draw_cross(spx, spy, color=(0, 255, 255), size=8, thickness=2)
                 out.draw_string_advanced(8, 8, 24,
-                                         "%s  det %dms" % (tag, det),
+                                         "%s  det %dms  %s" % (
+                                             tag, det,
+                                             ("spot(%d,%d)" % (spot[0], spot[1]))
+                                             if spot else "no-spot"),
                                          color=(255, 255, 0))
                 Display.show_image(out, x=(display_w - out_w) // 2,
                                    y=(display_h - out_h) // 2)
