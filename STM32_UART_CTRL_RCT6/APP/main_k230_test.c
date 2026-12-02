@@ -106,24 +106,29 @@ int main(void)
 					usart1_send_str("-> valid=1, target locked\r\n");
 				}
 
-				// 每 10 帧打印一次四点
+				// 每 10 帧打印一次：黑框中点 + 激光光斑
 				if((g_k230_frames % 10) == 0)
 				{
-					for(i = 0; i < 4; i++)
+					usart1_send_str("mid(");
+					send_u16(g_k230.cx);
+					usart1_send_str(",");
+					send_u16(g_k230.cy);
+					usart1_send_str(") laser(");
+					if(g_k230.spot_valid)
 					{
-						usart1_send_str("P");
-						send_u16((uint16_t)(i + 1));
-						usart1_send_str("(");
-						send_u16(g_k230.x[i]);
+						send_u16(g_k230.lx);
 						usart1_send_str(",");
-						send_u16(g_k230.y[i]);
-						usart1_send_str(") ");
+						send_u16(g_k230.ly);
 					}
-					usart1_send_str("| img ");
+					else
+					{
+						usart1_send_str("-,-");
+					}
+					usart1_send_str(") img ");
 					send_u16(g_k230.w);
 					usart1_send_str("x");
 					send_u16(g_k230.h);
-					usart1_send_str(" | frames=");
+					usart1_send_str(" frames=");
 					send_u16((uint16_t)(g_k230_frames & 0xFFFF));
 					usart1_send_str("\r\n");
 				}

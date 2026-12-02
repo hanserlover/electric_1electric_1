@@ -164,7 +164,7 @@ UART_MODE = 0
 # 帧格式见 PROTOCOL.md
 FRAME_H0 = 0xAA
 FRAME_H1 = 0x55
-FRAME_LEN = 29             # 头2 + 长度1 + 有效1 + 宽高4 + 四点16 + 校验1
+FRAME_LEN = 18             # 头2 长1 有效1 宽高4 中点4 激光4 spotValid1 校验1
 
 # ============================================================
 # 全局
@@ -299,32 +299,41 @@ def uart_deinit():
         uart = None
 
 
-def send_frame(valid, w, h, pts):
+def send_frame(valid, w, h, pts, spot=None):
     """
-    发 29 字节帧。四个角点以「黑框中点」为原点，发相对坐标（s16，可为负）。
+    发 18 字节帧：黑框中点 + 激光光斑坐标（均为绝对图像坐标，u16）。
 
     帧结构：
       0-1   AA 55
-      2     len = 29
-      3     valid
+      2     len = 18
+      3     valid      黑框中点是否有效
       4-5   imgW (u16)
       6-7   imgH (u16)
-      8-9   cx   (u16)   黑框中点，绝对坐标
-      10-11 cy   (u16)
-      12-27 P1dx P1dy ... P4dx P4dy   (8 x s16)  相对中点
-      28    sum
+      8-9   cx   (u16)   黑框中点 X
+      10-11 cy   (u16)   黑框中点 Y
+      12-13 lx   (u16)   激光光斑 X
+      14-15 ly   (u16)   激光光斑 Y
+      16    spotValid    1 = 检测到光斑
+      17    sum          前 17 字节之和 & 0xFF
     """
     if uart is None:
         return False
 
     if pts is not None and len(pts) == 4:
-        cx = sum(q[0] for q in pts) / 4.0
-        cy = sum(q[1] for q in pts) / 4.0
+        cx = int(sum(q[0] for q in pts) / 4.0 + 0.5)
+        cy = int(sum(q[1] for q in pts) / 4.0 + 0.5)
     else:
-        cx = w / 2.0
-        cy = h / 2.0
-    icx = int(cx + 0.5)
-    icy = int(cy + 0.5)
+        cx = w // 2
+        cy = h // 2
+
+    if spot is not None:
+        lx = int(spot[0] + 0.5)
+        ly = int(spot[1] + 0.5)
+        sv = 1
+    else:
+        lx = 0
+        ly = 0
+        sv = 0
 
     buf = bytearray(FRAME_LEN)
     buf[0] = FRAME_H0
@@ -335,25 +344,15 @@ def send_frame(valid, w, h, pts):
     buf[5] = (w >> 8) & 0xFF
     buf[6] = h & 0xFF
     buf[7] = (h >> 8) & 0xFF
-    buf[8] = icx & 0xFF
-    buf[9] = (icx >> 8) & 0xFF
-    buf[10] = icy & 0xFF
-    buf[11] = (icy >> 8) & 0xFF
-
-    k = 12
-    for i in range(4):
-        if pts is not None and i < len(pts):
-            dx = int(pts[i][0] - cx + 0.5)
-            dy = int(pts[i][1] - cy + 0.5)
-        else:
-            dx = 0
-            dy = 0
-        # 负数按补码写入，STM32 侧用 int16_t 读即可
-        buf[k] = dx & 0xFF
-        buf[k + 1] = (dx >> 8) & 0xFF
-        buf[k + 2] = dy & 0xFF
-        buf[k + 3] = (dy >> 8) & 0xFF
-        k += 4
+    buf[8] = cx & 0xFF
+    buf[9] = (cx >> 8) & 0xFF
+    buf[10] = cy & 0xFF
+    buf[11] = (cy >> 8) & 0xFF
+    buf[12] = lx & 0xFF
+    buf[13] = (lx >> 8) & 0xFF
+    buf[14] = ly & 0xFF
+    buf[15] = (ly >> 8) & 0xFF
+    buf[16] = sv
 
     t = 0
     for i in range(FRAME_LEN - 1):
@@ -368,7 +367,7 @@ def send_frame(valid, w, h, pts):
         return False
 
 
-def send_ascii(valid, w, h, pts):
+def send_ascii(valid, w, h, pts, spot=None):
     """
     调试用的纯文本帧，电脑串口助手直接可读（不用 HEX 模式）：
         P1(459,717) P2(1320,717) P3(1328,96) P4(434,101) V1 1920x1080
@@ -378,14 +377,16 @@ def send_ascii(valid, w, h, pts):
     if uart is None:
         return False
     if pts is None:
-        s = "P1(-,-) P2(-,-) P3(-,-) P4(-,-) V0 %dx%d\r\n" % (w, h)
+        cx_s = "C(-,-)"
     else:
-        s = "P1(%d,%d) P2(%d,%d) P3(%d,%d) P4(%d,%d) V%d %dx%d\r\n" % (
-            int(pts[0][0]), int(pts[0][1]),
-            int(pts[1][0]), int(pts[1][1]),
-            int(pts[2][0]), int(pts[2][1]),
-            int(pts[3][0]), int(pts[3][1]),
-            1 if valid else 0, w, h)
+        cx = int(sum(q[0] for q in pts) / 4.0 + 0.5)
+        cy = int(sum(q[1] for q in pts) / 4.0 + 0.5)
+        cx_s = "C(%d,%d)" % (cx, cy)
+    if spot is None:
+        sp_s = "L(-,-) S0"
+    else:
+        sp_s = "L(%d,%d) S1" % (int(spot[0]), int(spot[1]))
+    s = "%s %s V%d %dx%d\r\n" % (cx_s, sp_s, 1 if valid else 0, w, h)
     try:
         uart.write(s)
         return True
@@ -1103,12 +1104,12 @@ def capture_picture():
                     # 二进制帧：发给 STM32
                     if frame % SEND_EVERY == 0:
                         send_frame(ok, DETECT_WIDTH, DETECT_HEIGHT,
-                                   corners if ok else None)
+                                   corners if ok else None, spot)
                 else:
                     # 文本帧：电脑串口助手直接看
                     if frame % ASCII_EVERY == 0:
                         send_ascii(ok, DETECT_WIDTH, DETECT_HEIGHT,
-                                   corners if ok else None)
+                                   corners if ok else None, spot)
 
         except KeyboardInterrupt as e:
             print("user stop: ", e)
