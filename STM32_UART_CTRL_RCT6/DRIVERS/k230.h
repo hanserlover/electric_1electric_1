@@ -15,7 +15,7 @@
 ***
 ***	注意：USART1(PA9/PA10) 已被张大头电机驱动器占用，不要混用
 ***
-***	帧格式（18 字节，小端）：
+***	帧格式（34 字节，小端）：
 ***		[0] 0xAA  帧头1
 ***		[1] 0x55  帧头2
 ***		[2] 25    帧长
@@ -30,7 +30,7 @@
 ***		坐标系：图像坐标，原点左上，x 向右、y 向下，单位像素
 **********************************************************/
 
-#define K230_FRAME_LEN      18
+#define K230_FRAME_LEN      34
 #define K230_TIMEOUT_MS     300		// 超过这么久没新帧就认为数据失效
 
 typedef struct
@@ -40,6 +40,7 @@ typedef struct
 	uint16_t cx, cy;				// 黑框中点（绝对坐标）
 	uint16_t lx, ly;				// 激光光斑（绝对坐标）
 	uint8_t  spot_valid;			// 1 = 检测到光斑
+	uint16_t x[4], y[4];			// P1~P4 角点（绝对坐标）
 } K230Frame_t;
 
 extern volatile K230Frame_t g_k230;

@@ -121,6 +121,14 @@ static void k230_feed(uint8_t b)
 	g_k230.ly = (uint16_t)(s_buf[14] | ((uint16_t)s_buf[15] << 8));
 	g_k230.spot_valid = s_buf[16];
 
+	/* 四个角点，绝对图像坐标 */
+
+	for(i = 0; i < 4; i++)
+	{
+		g_k230.x[i] = (uint16_t)(s_buf[17 + i * 4] | ((uint16_t)s_buf[18 + i * 4] << 8));
+		g_k230.y[i] = (uint16_t)(s_buf[19 + i * 4] | ((uint16_t)s_buf[20 + i * 4] << 8));
+	}
+
 	g_k230_frames++;
 	g_k230_new = 1;
 	s_age = K230_TIMEOUT_MS;

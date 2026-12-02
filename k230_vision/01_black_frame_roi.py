@@ -171,7 +171,7 @@ UART_MODE = 0
 # 帧格式见 PROTOCOL.md
 FRAME_H0 = 0xAA
 FRAME_H1 = 0x55
-FRAME_LEN = 18             # 头2 长1 有效1 宽高4 中点4 激光4 spotValid1 校验1
+FRAME_LEN = 34             # 头2 长1 有效1 宽高4 中点4 激光4 spotValid1 四角16 校验1
 
 # ============================================================
 # 全局
@@ -308,12 +308,12 @@ def uart_deinit():
 
 def send_frame(valid, w, h, pts, spot=None):
     """
-    发 18 字节帧：黑框中点 + 激光光斑坐标（均为绝对图像坐标，u16）。
+    发 34 字节帧：黑框中点 + 激光光斑 + 四个角点（全部绝对图像坐标 u16）。
 
     帧结构：
       0-1   AA 55
-      2     len = 18
-      3     valid      黑框中点是否有效
+      2     len = 34
+      3     valid      黑框是否有效
       4-5   imgW (u16)
       6-7   imgH (u16)
       8-9   cx   (u16)   黑框中点 X
@@ -321,7 +321,10 @@ def send_frame(valid, w, h, pts, spot=None):
       12-13 lx   (u16)   激光光斑 X
       14-15 ly   (u16)   激光光斑 Y
       16    spotValid    1 = 检测到光斑
-      17    sum          前 17 字节之和 & 0xFF
+      17-32 P1x P1y P2x P2y P3x P3y P4x P4y   (8 x u16，图像坐标)
+      33    sum          前 33 字节之和 & 0xFF
+
+    角点顺序：P1 左下 / P2 右下 / P3 右上 / P4 左上
     """
     if uart is None:
         return False
@@ -361,6 +364,20 @@ def send_frame(valid, w, h, pts, spot=None):
     buf[15] = (ly >> 8) & 0xFF
     buf[16] = sv
 
+    k = 17
+    for i in range(4):
+        if pts is not None and i < len(pts):
+            px = int(pts[i][0] + 0.5)
+            py = int(pts[i][1] + 0.5)
+        else:
+            px = 0
+            py = 0
+        buf[k] = px & 0xFF
+        buf[k + 1] = (px >> 8) & 0xFF
+        buf[k + 2] = py & 0xFF
+        buf[k + 3] = (py >> 8) & 0xFF
+        k += 4
+
     t = 0
     for i in range(FRAME_LEN - 1):
         t += buf[i]
@@ -393,7 +410,15 @@ def send_ascii(valid, w, h, pts, spot=None):
         sp_s = "L(-,-) S0"
     else:
         sp_s = "L(%d,%d) S1" % (int(spot[0]), int(spot[1]))
-    s = "%s %s V%d %dx%d\r\n" % (cx_s, sp_s, 1 if valid else 0, w, h)
+    if pts is None:
+        p_s = ""
+    else:
+        p_s = " P1(%d,%d) P2(%d,%d) P3(%d,%d) P4(%d,%d)" % (
+            int(pts[0][0]), int(pts[0][1]),
+            int(pts[1][0]), int(pts[1][1]),
+            int(pts[2][0]), int(pts[2][1]),
+            int(pts[3][0]), int(pts[3][1]))
+    s = "%s %s V%d %dx%d%s\r\n" % (cx_s, sp_s, 1 if valid else 0, w, h, p_s)
     try:
         uart.write(s)
         return True
