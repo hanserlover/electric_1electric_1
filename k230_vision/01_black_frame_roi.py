@@ -96,7 +96,7 @@ ZOOM_MAX_H = 600
 # 是否放大显示框内画面。
 #   True  = 放大显示（好看、方便对靶，但要插值 48 万像素）
 #   False = 直接显示全图（HDMI 下 1:1 直通零拷贝，最省 —— 要极限帧率就关掉）
-SHOW_ZOOM = True
+SHOW_ZOOM = False      # True=锁定后放大 ROI（只看框内）；False=显示全图+标注（看全貌）
 
 # ============================================================
 # 7. 串口输出（发给 STM32F103RCT6）
@@ -686,6 +686,14 @@ def capture_picture():
                     ox = 0
                     oy = 0
                     tag = "full"
+                    # 标出 ROI 范围，便于确认精定位的工作区域
+                    if roi is not None:
+                        out.draw_rectangle(
+                            cl(int(roi[0] * sx), 1, out_w - 4),
+                            cl(int(roi[1] * sy), 1, out_h - 4),
+                            cl(int(roi[2] * sx), 4, out_w - 4),
+                            cl(int(roi[3] * sy), 4, out_h - 4),
+                            color=(255, 0, 255), thickness=2)
 
                 # 四点统一换算到输出图坐标（所有绘制都夹在图内）
                 if corners is not None:
