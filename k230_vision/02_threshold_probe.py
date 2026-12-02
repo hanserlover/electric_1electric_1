@@ -58,6 +58,7 @@ SCAN_LO_STEP = 5
 TARGET_DEN = 0.156             # 黑框的填充率理论值
 TARGET_ASPECT = 1.414          # A4 长宽比
 SCANNED = False
+SCAN_BEST = None               # (lo, w, h, px, den, asp, score)
 
 BOX_SIDE_MIN = 150
 BLACK_PIXELS_MIN = 8600
@@ -211,7 +212,7 @@ def scan_threshold(gray):
     遍历 lo，对每个值算最大 blob 的 den 与长宽比，
     挑最接近理论值(0.156 / 1.414)的那个 —— 这就是该标定出的阈值。
     """
-    global SCANNED
+    global SCANNED, SCAN_BEST
     if SCANNED or not AUTO_SCAN:
         return
     SCANNED = True
@@ -257,6 +258,7 @@ def scan_threshold(gray):
             print("%4d | 异常 %s" % (lo, e))
         binimg = None
     print("-----+--------------+--------+-------+--------+------")
+    SCAN_BEST = best
     if best is not None:
         print("[推荐] MEASURED_THRESHOLD = (%d, 255)" % best[0])
         print("       实测 w=%d h=%d px=%d den=%.3f aspect=%.3f" % (
@@ -358,6 +360,20 @@ def capture_picture():
             out_w = align16(max(16, int(binimg.width() * s)))
             out_h = max(16, int(binimg.height() * s))
             out = binimg.copy(x_size=out_w, y_size=out_h)
+
+            # 把扫描推荐直接画在画面上，免得被终端输出冲掉
+            if SCAN_BEST is not None:
+                out.draw_string_advanced(
+                    8, 8, 26,
+                    "推荐 lo=%d  den=%.3f  aspect=%.2f" % (
+                        SCAN_BEST[0], SCAN_BEST[4], SCAN_BEST[5]),
+                    color=(0, 255, 0))
+                out.draw_string_advanced(
+                    8, 40, 22,
+                    "当前 lo=%d" % MEASURED_THRESHOLD[0],
+                    color=(255, 255, 0))
+            else:
+                out.draw_string_advanced(8, 8, 24, "扫描中...", color=(255, 255, 0))
 
             if best is not None:
                 out.draw_rectangle(int(best["x"] * s), int(best["y"] * s),
