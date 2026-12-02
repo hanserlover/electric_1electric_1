@@ -115,10 +115,13 @@ static void k230_feed(uint8_t b)
 	g_k230.valid = s_buf[3];
 	g_k230.w = (uint16_t)(s_buf[4] | ((uint16_t)s_buf[5] << 8));
 	g_k230.h = (uint16_t)(s_buf[6] | ((uint16_t)s_buf[7] << 8));
+	g_k230.cx = (uint16_t)(s_buf[8]  | ((uint16_t)s_buf[9]  << 8));
+	g_k230.cy = (uint16_t)(s_buf[10] | ((uint16_t)s_buf[11] << 8));
+	/* 四点相对中点，按 int16 解析（负数即补码） */
 	for(i = 0; i < 4; i++)
 	{
-		g_k230.x[i] = (uint16_t)(s_buf[8  + i * 4] | ((uint16_t)s_buf[9  + i * 4] << 8));
-		g_k230.y[i] = (uint16_t)(s_buf[10 + i * 4] | ((uint16_t)s_buf[11 + i * 4] << 8));
+		g_k230.x[i] = (int16_t)(s_buf[12 + i * 4] | ((uint16_t)s_buf[13 + i * 4] << 8));
+		g_k230.y[i] = (int16_t)(s_buf[14 + i * 4] | ((uint16_t)s_buf[15 + i * 4] << 8));
 	}
 
 	g_k230_frames++;
@@ -167,8 +170,19 @@ bool k230_data_valid(void)
 	*/
 uint16_t k230_norm_x(uint8_t i)
 {
-	if(i > 3 || g_k230.w == 0) return 0;
-	return (uint16_t)((uint32_t)g_k230.x[i] * 1000 / g_k230.w);
+	int32_t half;
+	int32_t n;
+
+	/* 四点是相对中点的偏移，x[] 为 int16，直接乘会出现符号问题 */
+	if(i > 3 || g_k230.w == 0) return 500;
+
+	half = (int32_t)g_k230.w / 2;
+	if(half <= 0) return 500;
+
+	n = 500 + ((int32_t)g_k230.x[i] * 500) / half;
+	if(n < 0)   n = 0;
+	if(n > 1000) n = 1000;
+	return (uint16_t)n;
 }
 
 /**
@@ -178,6 +192,16 @@ uint16_t k230_norm_x(uint8_t i)
 	*/
 uint16_t k230_norm_y(uint8_t i)
 {
-	if(i > 3 || g_k230.h == 0) return 0;
-	return (uint16_t)((uint32_t)g_k230.y[i] * 1000 / g_k230.h);
+	int32_t half;
+	int32_t n;
+
+	if(i > 3 || g_k230.h == 0) return 500;
+
+	half = (int32_t)g_k230.h / 2;
+	if(half <= 0) return 500;
+
+	n = 500 + ((int32_t)g_k230.y[i] * 500) / half;
+	if(n < 0)   n = 0;
+	if(n > 1000) n = 1000;
+	return (uint16_t)n;
 }

@@ -164,7 +164,7 @@ UART_MODE = 0
 # 帧格式见 PROTOCOL.md
 FRAME_H0 = 0xAA
 FRAME_H1 = 0x55
-FRAME_LEN = 25             # 头2 + 长度1 + 有效1 + 宽高4 + 四点16 + 校验1
+FRAME_LEN = 29             # 头2 + 长度1 + 有效1 + 宽高4 + 四点16 + 校验1
 
 # ============================================================
 # 全局
@@ -301,15 +301,31 @@ def uart_deinit():
 
 def send_frame(valid, w, h, pts):
     """
-    发给 STM32 的一帧，25 字节，全部小端：
-      [0]0xAA [1]0x55 [2]25 [3]valid
-      [4..5]imgW [6..7]imgH
-      [8..23] P1x P1y P2x P2y P3x P3y P4x P4y（各 uint16）
-      [24] 校验 = 前 24 字节之和 & 0xFF
-    pts 为 None 时坐标填 0。
+    发 29 字节帧。四个角点以「黑框中点」为原点，发相对坐标（s16，可为负）。
+
+    帧结构：
+      0-1   AA 55
+      2     len = 29
+      3     valid
+      4-5   imgW (u16)
+      6-7   imgH (u16)
+      8-9   cx   (u16)   黑框中点，绝对坐标
+      10-11 cy   (u16)
+      12-27 P1dx P1dy ... P4dx P4dy   (8 x s16)  相对中点
+      28    sum
     """
     if uart is None:
         return False
+
+    if pts is not None and len(pts) == 4:
+        cx = sum(q[0] for q in pts) / 4.0
+        cy = sum(q[1] for q in pts) / 4.0
+    else:
+        cx = w / 2.0
+        cy = h / 2.0
+    icx = int(cx + 0.5)
+    icy = int(cy + 0.5)
+
     buf = bytearray(FRAME_LEN)
     buf[0] = FRAME_H0
     buf[1] = FRAME_H1
@@ -319,23 +335,31 @@ def send_frame(valid, w, h, pts):
     buf[5] = (w >> 8) & 0xFF
     buf[6] = h & 0xFF
     buf[7] = (h >> 8) & 0xFF
-    k = 8
+    buf[8] = icx & 0xFF
+    buf[9] = (icx >> 8) & 0xFF
+    buf[10] = icy & 0xFF
+    buf[11] = (icy >> 8) & 0xFF
+
+    k = 12
     for i in range(4):
         if pts is not None and i < len(pts):
-            x = int(pts[i][0])
-            y = int(pts[i][1])
+            dx = int(pts[i][0] - cx + 0.5)
+            dy = int(pts[i][1] - cy + 0.5)
         else:
-            x = 0
-            y = 0
-        buf[k] = x & 0xFF
-        buf[k + 1] = (x >> 8) & 0xFF
-        buf[k + 2] = y & 0xFF
-        buf[k + 3] = (y >> 8) & 0xFF
+            dx = 0
+            dy = 0
+        # 负数按补码写入，STM32 侧用 int16_t 读即可
+        buf[k] = dx & 0xFF
+        buf[k + 1] = (dx >> 8) & 0xFF
+        buf[k + 2] = dy & 0xFF
+        buf[k + 3] = (dy >> 8) & 0xFF
         k += 4
-    s = 0
+
+    t = 0
     for i in range(FRAME_LEN - 1):
-        s += buf[i]
-    buf[FRAME_LEN - 1] = s & 0xFF
+        t += buf[i]
+    buf[FRAME_LEN - 1] = t & 0xFF
+
     try:
         uart.write(buf)
         return True
