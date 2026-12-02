@@ -81,6 +81,15 @@ MAX_BOX_RATIO = 0.45
 # 中心区域先验：靶纸一定在画面中间，四周的暗背景（桌椅/柜子）
 # 灰度和黑胶布重叠，靠阈值分不开，只能靠位置排除。
 # 只接受「中心落在画面中央 CENTER_W x CENTER_H 范围内」的候选框。
+# 白纸优先定位：纸面是画面里最亮的区，比黑框(和暗背景同灰度)好认得多
+PAPER_FIRST = True
+PAPER_RANGE = (140, 255)       # 纸面灰度区间；找不到纸就往下调到 120，选错东西就往上提
+PAPER_ASPECT_MIN = 1.05        # 长宽比下限（A4 竖放 1.414 / 横放 0.707）
+PAPER_ASPECT_MAX = 2.00
+PAPER_AREA_MIN = 0.010         # 纸面至少占画面 1%
+PAPER_AREA_MAX = 0.60          # 超过 60% 说明和背景粘连
+TAPE_RATIO = 0.0476            # 胶布 10mm / 纸宽 210mm
+
 CENTER_PRIOR = True
 CENTER_W = 0.45                # 中心区宽度占比（收紧，排除画面四角的误检）
 CENTER_H = 0.55                # 中心区高度占比（收紧）
@@ -369,6 +378,48 @@ def order_pts(pts):
     return [bottom[0], bottom[1], top[1], top[0]]
 
 
+def find_paper_corners(gray):
+    """
+    找白纸并直接给出黑框四角，返回 (四点, (x,y,w,h)) 或 (None, None)。
+
+    为什么找纸不找框：黑胶布的灰度和桌椅阴影一样暗（都 <40），
+    任何阈值都分不开；而纸面是画面里最亮的区域，背景里没有第二个，
+    find_blobs 找实心块又很稳。
+    内框(纸面)四角按胶布宽度比例外扩，即得黑框(外框)四角：
+        胶布 10mm / 纸宽 210mm = 4.76%，两侧各一条 -> 放大 1.095 倍
+    """
+    total = float(gray.width() * gray.height())
+    best = None
+    best_area = 0
+    for b in gray.find_blobs([PAPER_RANGE],
+                             pixels_threshold=int(total * PAPER_AREA_MIN * 0.5),
+                             area_threshold=int(total * PAPER_AREA_MIN * 0.5)):
+        w = b.w()
+        h = b.h()
+        if w < 40 or h < 40:
+            continue
+        area = w * h
+        if area < total * PAPER_AREA_MIN or area > total * PAPER_AREA_MAX:
+            continue
+        asp = max(w, h) / float(min(w, h))
+        if asp < PAPER_ASPECT_MIN or asp > PAPER_ASPECT_MAX:
+            continue
+        if area > best_area:
+            best_area = area
+            best = b
+    if best is None:
+        return None, None
+    cs = best.min_corners()
+    if cs is None or len(cs) != 4:
+        return None, None
+    pts = [[cs[k][0], cs[k][1]] for k in range(4)]
+    cx = sum(p[0] for p in pts) / 4.0
+    cy = sum(p[1] for p in pts) / 4.0
+    k = 1.0 + TAPE_RATIO * 2.0
+    out = [[cx + (p[0] - cx) * k, cy + (p[1] - cy) * k] for p in pts]
+    return order_pts(out), (best.x(), best.y(), best.w(), best.h())
+
+
 def find_black_box(gray):
     """
     粗定位：在缩小后的灰度图上找靶纸方框。
@@ -559,6 +610,7 @@ def capture_picture():
     fps = time.clock()
 
     locked = False
+    lock_source = None
     roi = None
     corners = None
     hold_corners = None
@@ -585,9 +637,29 @@ def capture_picture():
                 # 写 x_scale=2 会把图放大到 3840x2160，正好反了。
                 gray = img.copy(x_size=COARSE_W, y_size=COARSE_H)
                 gray = gray.to_grayscale(copy=True)
-                box, rej = find_black_box(gray)
 
-                if box is not None:
+                # ---- 白纸优先：纸面最亮，比黑框好认得多 ----
+                paper_done = False
+                if PAPER_FIRST:
+                    pc, pb = find_paper_corners(gray)
+                    if pc is not None:
+                        corners = pc
+                        hold_corners = pc
+                        roi = pb
+                        mode = "paper"
+                        locked = True
+                        lock_source = "paper"
+                        miss = 0
+                        paper_done = True
+                        ps = [[int(c[0] + 0.5), int(c[1] + 0.5)] for c in pc]
+                        print("[lock] paper roi=%s P=%s" % (str(pb), str(ps)))
+
+                if paper_done:
+                    box = None
+                else:
+                    box, rej = find_black_box(gray)
+
+                if (not paper_done) and box is not None:
                     if last_box is not None:
                         ok = True
                         for k in range(4):
@@ -608,6 +680,7 @@ def capture_picture():
                         roi = (x0, y0, min(DETECT_WIDTH - x0, bw + 2 * pad_x),
                                min(DETECT_HEIGHT - y0, bh + 2 * pad_y))
                         locked = True
+                        lock_source = "box"
                         miss = 0
                         last_box = None
                         stable = 0
@@ -617,7 +690,31 @@ def capture_picture():
                     last_box = None
                     stable = 0
 
-            if locked:
+            if locked and lock_source == "paper":
+                # 白纸模式：四角已由纸面直接给出，不需要 ROI 精定位。
+                # 每 REFINE_EVERY 帧重算一次（纸不动，没必要每帧算）
+                mode = "paper"
+                if (hold_corners is None) or (frame % REFINE_EVERY == 0):
+                    gray2 = img.copy(x_size=COARSE_W, y_size=COARSE_H)
+                    gray2 = gray2.to_grayscale(copy=True)
+                    pc, pb = find_paper_corners(gray2)
+                    gray2 = None
+                    if pc is not None:
+                        corners = pc
+                        hold_corners = pc
+                        roi = pb
+                        miss = 0
+                    else:
+                        corners = hold_corners
+                        miss += 1
+                        if miss > LOST_MAX:
+                            print("[unlock] paper lost")
+                            locked = False
+                            lock_source = None
+                else:
+                    corners = hold_corners
+
+            elif locked:
                 # 精定位按 REFINE_EVERY 降频：静态靶面四点几乎不动，
                 # 中间帧直接复用上一次结果（find_rects 是整条链路最贵的一步）
                 mode = None
