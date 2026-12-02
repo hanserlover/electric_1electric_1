@@ -48,6 +48,17 @@ FRAME_IS_SELECTED = False
 # 4. 待标定的判据（默认值已按实测填好，与主程序一致）
 # ============================================================
 SCAN_PIXELS_MIN = 100      # 这里故意放宽，先看全貌
+# ---- 自动扫描阈值 ----
+# 理论填充率：A4(210x297) 减去内框(190x277)，环面积占比
+#   den = 1 - (190*277)/(210*297) = 0.156
+AUTO_SCAN = True               # 启动时自动扫一遍 lo，给出推荐值
+SCAN_LO_FROM = 30
+SCAN_LO_TO = 140
+SCAN_LO_STEP = 5
+TARGET_DEN = 0.156             # 黑框的填充率理论值
+TARGET_ASPECT = 1.414          # A4 长宽比
+SCANNED = False
+
 BOX_SIDE_MIN = 150
 BLACK_PIXELS_MIN = 8600
 HOLLOW_MIN = 0.058
@@ -173,6 +184,70 @@ def check(bl):
     return True, "PASS"
 
 
+def scan_threshold(gray):
+    """
+    遍历 lo，对每个值算最大 blob 的 den 与长宽比，
+    挑最接近理论值(0.156 / 1.414)的那个 —— 这就是该标定出的阈值。
+    """
+    global SCANNED
+    if SCANNED or not AUTO_SCAN:
+        return
+    SCANNED = True
+    print("======================================================")
+    print("[扫描] 自动遍历阈值，目标 den=%.3f  aspect=%.3f" % (TARGET_DEN, TARGET_ASPECT))
+    print("  lo |     w    h   |     px |   den | aspect | 偏差")
+    print("-----+--------------+--------+-------+--------+------")
+    best = None
+    best_score = 1e9
+    for lo in range(SCAN_LO_FROM, SCAN_LO_TO + 1, SCAN_LO_STEP):
+        binimg = None
+        try:
+            binimg = gray.copy()
+            binimg.binary([(0, lo)])
+            bmax = None
+            best_area = 0
+            for b in binimg.find_blobs([(255, 255)],
+                                       pixels_threshold=SCAN_PIXELS_MIN,
+                                       area_threshold=SCAN_PIXELS_MIN):
+                bw = b.w()
+                bh = b.h()
+                if bw < 20 or bh < 20:
+                    continue
+                a = bw * bh
+                if a > best_area:
+                    best_area = a
+                    bmax = b
+            if bmax is None:
+                print("%4d |   (无候选块)" % lo)
+                continue
+            bw = bmax.w()
+            bh = bmax.h()
+            px = bmax.pixels()
+            den = px / float(bw * bh)
+            asp = max(bw, bh) / float(min(bw, bh))
+            score = abs(den - TARGET_DEN) * 10.0 + abs(asp - TARGET_ASPECT) * 2.0
+            print("%4d | %5d %4d | %6d | %.3f | %6.3f | %.2f" % (
+                lo, bw, bh, px, den, asp, score))
+            if score < best_score:
+                best_score = score
+                best = (lo, bw, bh, px, den, asp, score)
+        except BaseException as e:
+            print("%4d | 异常 %s" % (lo, e))
+        binimg = None
+    print("-----+--------------+--------+-------+--------+------")
+    if best is not None:
+        print("[推荐] MEASURED_THRESHOLD = (%d, 255)" % best[0])
+        print("       实测 w=%d h=%d px=%d den=%.3f aspect=%.3f" % (
+            best[1], best[2], best[3], best[4], best[5]))
+        print("       den 相对理论值偏差 %+.1f%%" % ((best[4] / TARGET_DEN - 1) * 100))
+        if abs(best[4] / TARGET_DEN - 1) > 0.25:
+            print("       ⚠ 偏差超过 25%：多半是画面里有东西和黑框粘连，")
+            print("         检查靶纸四周有没有别的暗色物体/阴影伸进来")
+    else:
+        print("[推荐] 一个可用阈值都没有，先检查画面里有没有完整的黑框")
+    print("======================================================")
+
+
 def print_report(blobs, gray_w, gray_h):
     print("--------------------------------------------------")
     print("[尺度] %dx%d" % (gray_w, gray_h))
@@ -243,6 +318,7 @@ def capture_picture():
             gray = gray.to_grayscale(copy=True)
 
             if frame % REPORT_EVERY == 0:
+                scan_threshold(gray)          # 第一帧自动扫一遍阈值
                 blobs = collect_blobs(gray)
                 best = None
                 for bl in blobs:
