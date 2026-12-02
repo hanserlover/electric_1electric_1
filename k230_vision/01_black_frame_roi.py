@@ -26,9 +26,9 @@ DISPLAY_MODE = "VIRT"      # VIRT=画面推到 IDE 帧缓冲（调试首选）�
 # ============================================================
 # 2. 采集参数
 # ============================================================
-SENSOR_MODE_NAME = "QVGA"      # 320x240，像素量是 VGA 的 1/4，find_blobs 快很多
-DETECT_WIDTH = ALIGN_UP(320, 16)
-DETECT_HEIGHT = 240
+SENSOR_MODE_NAME = "VGA"       # 640x480，用 media.sensor 的标准常量保证原生输出
+DETECT_WIDTH = ALIGN_UP(640, 16)
+DETECT_HEIGHT = 480
 COARSE_SCALE = 2           # 缩一半处理（960x540，快约 4 倍）：纸面 445x309 -> 222x154 仍够大
 COARSE_W = ALIGN_UP(DETECT_WIDTH // COARSE_SCALE, 16)
 COARSE_H = DETECT_HEIGHT // COARSE_SCALE
@@ -51,8 +51,8 @@ FRAME_IS_SELECTED = False
 # 4. 找框判据（已按实测填好：靶纸框 596x434、pixels 43126、density 0.144）
 #    靶纸放远检不到时，把 BOX_SIDE_MIN / BLACK_PIXELS_MIN 按比例调小
 # ============================================================
-BOX_SIDE_MIN = 12          # 320 尺度（640 下为 24）
-BLACK_PIXELS_MIN = 29      # 320 尺度（640 下为 114，按 1/4 面积比）
+BOX_SIDE_MIN = 24          # 640 尺度
+BLACK_PIXELS_MIN = 114     # 640 尺度
 HOLLOW_MIN = 0.060         # 阈值降到 40 后 den 会整体下降，这里先保守；
                               # 若误检大暗块仍混入，再逐步提到 0.09/0.11
 HOLLOW_MAX = 0.310         # 实测 den=0.172，向上留余量
@@ -103,7 +103,7 @@ PAPER_AREA_MIN = 0.010         # 纸面至少占画面 1%
 PAPER_AREA_MAX = 0.22          # 实测真纸面约 6~12%，背景白墙能到 28%，用它分开
 # 有激光点时，只在光斑周围这个半径内找纸（原图尺度）。
 # 打靶时光斑必然落在纸上，用它可以完全排除画面里其它亮目标的干扰。
-PAPER_SEARCH_R = 100
+PAPER_SEARCH_R = 200
 # 是否用光斑位置限定找纸范围。关掉就是全图搜索（LAB 判据已能排除彩色干扰，
 # 但背景若有别的白色大块仍可能误选）。
 USE_SPOT_ANCHOR = True    # 用光斑限定找纸范围：光斑必然在纸上，是最可靠的先验
