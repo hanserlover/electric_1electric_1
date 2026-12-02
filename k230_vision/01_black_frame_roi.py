@@ -104,6 +104,10 @@ PAPER_AREA_MAX = 0.22          # 实测真纸面约 6~12%，背景白墙能到 2
 # 有激光点时，只在光斑周围这个半径内找纸（原图尺度）。
 # 打靶时光斑必然落在纸上，用它可以完全排除画面里其它亮目标的干扰。
 PAPER_SEARCH_R = 170
+# 四角指数平滑：新值 = 旧值*ALPHA + 本次*(1-ALPHA)。
+# 单帧检测有 1~3 像素噪声，平滑后肉眼几乎看不出跳动。
+# 越大越稳但跟随越慢：0.65 在 40fps 下约 0.1 秒收敛。
+SMOOTH_ALPHA = 0.65
 TAPE_RATIO = 0.0476            # 胶布 10mm / 纸宽 210mm
 DARK_RANGE = (0, 60)           # 黑胶布的灰度区间（判"有没有框"用）
 RING_RATIO = 0.10              # 检查外围暗框时向外扩多少
@@ -843,6 +847,16 @@ def capture_picture():
                     pc, pb = find_paper_corners(gray2, anchor=spot)
                     gray2 = None
                     if pc is not None:
+                        # 指数平滑：抑制单帧检测噪声，避免绿框抖动
+                        if hold_corners is not None:
+                            sm = []
+                            for _i in range(4):
+                                sm.append([
+                                    hold_corners[_i][0] * SMOOTH_ALPHA +
+                                    pc[_i][0] * (1.0 - SMOOTH_ALPHA),
+                                    hold_corners[_i][1] * SMOOTH_ALPHA +
+                                    pc[_i][1] * (1.0 - SMOOTH_ALPHA)])
+                            pc = sm
                         corners = pc
                         hold_corners = pc
                         roi = pb
