@@ -787,8 +787,10 @@ def capture_picture():
                     corners = hold_corners
                     mode = "reuse"
 
-                # 多帧一致性：新四点相对上一帧跳变太大（抖动/单帧误检）就沿用上一帧
-                if corners is not None and hold_corners is not None:
+                # 多帧一致性：新四点相对上一帧跳变太大（抖动/单帧误检）就沿用上一帧。
+                # 白纸模式不做这个判断 —— 纸真的移动时新结果必然与旧值差很多，
+                # 一抑制就会永远卡在旧位置（表现为「框不跟随」）。
+                if (lock_source != "paper") and corners is not None and hold_corners is not None:
                     span = 0.0
                     for k in range(4):
                         d = math.sqrt(dist2(corners[k], hold_corners[k]))
