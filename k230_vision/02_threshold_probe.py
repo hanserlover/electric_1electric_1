@@ -227,8 +227,11 @@ def scan_threshold(gray):
         try:
             binimg = gray.copy()
             binimg.binary([(0, lo)])
-            bmax = None
-            best_area = 0
+            # 这个 lo 下，挑「最像 A4 空心框」的那一块，而不是面积最大的。
+            # 画面里面积最大的通常是阴影/桌沿这类实心块（den≈1.0），
+            # 只取最大块会让扫描一路给干扰打分，最后选出个实心块当答案。
+            here = None
+            here_score = 1e9
             for b in binimg.find_blobs([(255, 255)],
                                        pixels_threshold=SCAN_PIXELS_MIN,
                                        area_threshold=SCAN_PIXELS_MIN):
@@ -236,24 +239,22 @@ def scan_threshold(gray):
                 bh = b.h()
                 if bw < 20 or bh < 20:
                     continue
-                a = bw * bh
-                if a > best_area:
-                    best_area = a
-                    bmax = b
-            if bmax is None:
+                px = b.pixels()
+                den = px / float(bw * bh)
+                asp = max(bw, bh) / float(min(bw, bh))
+                score = (abs(den - TARGET_DEN) * 10.0 +
+                         abs(asp - TARGET_ASPECT) * 2.0)
+                if score < here_score:
+                    here_score = score
+                    here = (lo, bw, bh, px, den, asp, score)
+            if here is None:
                 print("%4d |   (无候选块)" % lo)
                 continue
-            bw = bmax.w()
-            bh = bmax.h()
-            px = bmax.pixels()
-            den = px / float(bw * bh)
-            asp = max(bw, bh) / float(min(bw, bh))
-            score = abs(den - TARGET_DEN) * 10.0 + abs(asp - TARGET_ASPECT) * 2.0
             print("%4d | %5d %4d | %6d | %.3f | %6.3f | %.2f" % (
-                lo, bw, bh, px, den, asp, score))
-            if score < best_score:
-                best_score = score
-                best = (lo, bw, bh, px, den, asp, score)
+                lo, here[1], here[2], here[3], here[4], here[5], here[6]))
+            if here_score < best_score:
+                best_score = here_score
+                best = here
         except BaseException as e:
             print("%4d | 异常 %s" % (lo, e))
         binimg = None
