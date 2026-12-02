@@ -77,8 +77,8 @@ MAX_BOX_RATIO = 0.70
 # 灰度和黑胶布重叠，靠阈值分不开，只能靠位置排除。
 # 只接受「中心落在画面中央 CENTER_W x CENTER_H 范围内」的候选框。
 CENTER_PRIOR = True
-CENTER_W = 0.60                # 中心区宽度占比
-CENTER_H = 0.70                # 中心区高度占比
+CENTER_W = 0.45                # 中心区宽度占比（收紧，排除画面四角的误检）
+CENTER_H = 0.55                # 中心区高度占比（收紧）
 
 # 黑框在画面里占比过大时，说明与背景粘连，直接排除（见 MAX_BOX_RATIO）
 
@@ -187,8 +187,9 @@ def camera_init():
         display_w, display_h = 800, 480
         Display.init(Display.ST7701, width=display_w, height=display_h, to_ide=True)
     else:
-        display_w, display_h = 800, 480
-        Display.init(Display.VIRT, width=display_w, height=display_h, fps=60, to_ide=True)
+        # VIRT 用与采集相同的分辨率：1:1 直通，不缩放、不插值，最稳
+        display_w, display_h = DETECT_WIDTH, DETECT_HEIGHT
+        Display.init(Display.VIRT, width=display_w, height=display_h, fps=30, to_ide=True)
 
     # ---------- 摄像头 ----------
     sensor = Sensor(width=DETECT_WIDTH, height=DETECT_HEIGHT)
