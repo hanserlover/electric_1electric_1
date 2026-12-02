@@ -76,6 +76,9 @@ PRINT_EVERY = 10
 # 改成 2 表示每 2 帧刷一次画面 —— 识别照常每帧跑，fps 会明显上去，
 # 代价是画面看起来略卡（但读数是每帧都在更新的）。
 SHOW_EVERY = 2             # 每 N 帧刷新一次显示（识别仍每帧跑）
+# 显示总开关：设 False 时完全不调 show_image，用来测量显示到底占多少时间。
+# 纯串口调试时可以一直关着，fps 会明显提高。
+SHOW_ENABLE = True
 WARMUP_FRAMES = 20         # 前 N 帧只显示不检测，等自动曝光稳定
 # 黑框最多占画面多少面积。
 # 实测两种情况：真框 den=0.15 时可达 941x782 = 35%（纸离得近）；
@@ -1094,7 +1097,7 @@ def capture_picture():
                                              ("spot(%d,%d)" % (spot[0], spot[1]))
                                              if spot else "no-spot"),
                                          color=(255, 255, 0))
-                if frame % SHOW_EVERY == 0:
+                if SHOW_ENABLE and (frame % SHOW_EVERY == 0):
                     Display.show_image(out, x=(display_w - out_w) // 2,
                                        y=(display_h - out_h) // 2)
                 if frame <= 3:
@@ -1119,7 +1122,7 @@ def capture_picture():
                                          "WARMUP %d" % (WARMUP_FRAMES - frame)
                                          if warm else "SEARCH FRAME",
                                          color=(255, 200, 0) if warm else (255, 60, 60))
-                if frame % SHOW_EVERY == 0:
+                if SHOW_ENABLE and (frame % SHOW_EVERY == 0):
                     Display.show_image(out, x=(display_w - out_w) // 2,
                                        y=(display_h - out_h) // 2)
                 if frame <= 3:
