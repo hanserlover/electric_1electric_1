@@ -109,6 +109,20 @@ def show_exc(e):
     print("EXC:", e)
 
 
+RESULT_FILE = "/sdcard/thr_scan.txt"      # 扫描结果 -> SD 卡，PC 端可直接读
+REPORT_FILE = "/sdcard/thr_report.txt"     # 最新一帧的检测报告
+
+
+def save_text(path, text):
+    """把内容写到 SD 卡，PC 通过 U 盘盘符直接读取；失败不影响运行"""
+    try:
+        with open(path, "w") as f:
+            f.write(text)
+        return True
+    except BaseException:
+        return False
+
+
 def align16(v):
     """K230 要求图像宽度是 8 的倍数，统一向下对齐到 16"""
     v = int(v)
@@ -217,10 +231,15 @@ def scan_threshold(gray):
     if SCANNED or not AUTO_SCAN:
         return
     SCANNED = True
-    print("======================================================")
-    print("[扫描] 自动遍历阈值，目标 den=%.3f  aspect=%.3f" % (TARGET_DEN, TARGET_ASPECT))
-    print("  lo |     w    h   |     px |   den | aspect | 偏差")
-    print("-----+--------------+--------+-------+--------+------")
+    lines = []
+    def emit(msg=""):
+        print(msg)
+        lines.append(msg)
+
+    emit("======================================================")
+    emit("[扫描] 自动遍历阈值，目标 den=%.3f  aspect=%.3f" % (TARGET_DEN, TARGET_ASPECT))
+    emit("  lo |     w    h   |     px |   den | aspect | 偏差")
+    emit("-----+--------------+--------+-------+--------+------")
     best = None
     best_score = 1e9
     for lo in range(SCAN_LO_FROM, SCAN_LO_TO + 1, SCAN_LO_STEP):
@@ -253,29 +272,30 @@ def scan_threshold(gray):
                     here_score = score
                     here = (lo, bw, bh, px, den, asp, score)
             if here is None:
-                print("%4d |   (无候选块)" % lo)
+                emit("%4d |   (无候选块)" % lo)
                 continue
-            print("%4d | %5d %4d | %6d | %.3f | %6.3f | %.2f" % (
+            emit("%4d | %5d %4d | %6d | %.3f | %6.3f | %.2f" % (
                 lo, here[1], here[2], here[3], here[4], here[5], here[6]))
             if here_score < best_score:
                 best_score = here_score
                 best = here
         except BaseException as e:
-            print("%4d | 异常 %s" % (lo, e))
+            emit("%4d | 异常 %s" % (lo, e))
         binimg = None
     print("-----+--------------+--------+-------+--------+------")
     SCAN_BEST = best
     if best is not None:
-        print("[推荐] MEASURED_THRESHOLD = (%d, 255)" % best[0])
-        print("       实测 w=%d h=%d px=%d den=%.3f aspect=%.3f" % (
+        emit("[推荐] MEASURED_THRESHOLD = (%d, 255)" % best[0])
+        emit("       实测 w=%d h=%d px=%d den=%.3f aspect=%.3f" % (
             best[1], best[2], best[3], best[4], best[5]))
-        print("       den 相对理论值偏差 %+.1f%%" % ((best[4] / TARGET_DEN - 1) * 100))
+        emit("       den 相对理论值偏差 %+.1f%%" % ((best[4] / TARGET_DEN - 1) * 100))
         if abs(best[4] / TARGET_DEN - 1) > 0.25:
             print("       ⚠ 偏差超过 25%：多半是画面里有东西和黑框粘连，")
             print("         检查靶纸四周有没有别的暗色物体/阴影伸进来")
     else:
-        print("[推荐] 一个可用阈值都没有，先检查画面里有没有完整的黑框")
-    print("======================================================")
+        emit("[推荐] 一个可用阈值都没有，先检查画面里有没有完整的黑框")
+    emit("======================================================")
+    save_text(RESULT_FILE, "\n".join(lines))
 
 
 def print_report(blobs, gray_w, gray_h):
@@ -358,6 +378,24 @@ def capture_picture():
                         best = bl
                         break
                 print_report(blobs, gray.width(), gray.height())
+
+                # 同时把最新一帧的检测结果落盘，PC 端可直接读文件，不用复制粘贴
+                rep = ["[尺度] %dx%d  当前 lo=%d" % (gray.width(), gray.height(),
+                                                    MEASURED_THRESHOLD[0])]
+                for bl in blobs[:MAX_LIST]:
+                    _ok, _why = check(bl)
+                    rep.append("w=%3d h=%3d px=%6d den=%.3f  %s" % (
+                        bl["w"], bl["h"], bl["px"], bl["d"], _why))
+                if best is not None:
+                    rep.append("PASSED: w=%d h=%d px=%d den=%.3f" % (
+                        best["w"], best["h"], best["px"], best["d"]))
+                else:
+                    rep.append("PASSED: 无")
+                    if blobs:
+                        rep.append("最像黑框的: w=%d h=%d den=%.3f (score=%.2f)" % (
+                            blobs[0]["w"], blobs[0]["h"], blobs[0]["d"],
+                            score_blob(blobs[0])))
+                save_text(REPORT_FILE, "\n".join(rep))
 
             # ---------- 显示二值图：白色 = 黑胶布 ----------
             binimg = gray.copy()
