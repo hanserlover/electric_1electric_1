@@ -886,6 +886,24 @@ def capture_picture():
                         corners = hold_corners
                         mode = "hold"
 
+                # 校验：框的中心必须靠近光斑。
+                # 否则说明上一次锁在了别的亮目标上（背景里换了东西），
+                # 光靠锚点搜索窗口纠正不回来，必须解锁重新找。
+                if (corners is not None) and (spot is not None):
+                    ccx = sum(q[0] for q in corners) / 4.0
+                    ccy = sum(q[1] for q in corners) / 4.0
+                    dd = math.sqrt((ccx - spot[0]) ** 2 + (ccy - spot[1]) ** 2)
+                    if dd > PAPER_SEARCH_R * 1.8:
+                        print("[unlock] 离光斑太远 d=%.0f" % dd)
+                        locked = False
+                        lock_source = None
+                        corners = None
+                        hold_corners = None
+                        roi = None
+                        miss = 0
+                        last_paper = None
+                        paper_stable = 0
+
                 if corners is None:
                     miss += 1
                     if miss > LOST_MAX:
