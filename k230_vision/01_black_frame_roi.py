@@ -28,7 +28,7 @@ DISPLAY_MODE = "VIRT"      # VIRT=画面推到 IDE 帧缓冲（调试首选）�
 # ============================================================
 DETECT_WIDTH = ALIGN_UP(1920, 16)
 DETECT_HEIGHT = 1080
-COARSE_SCALE = 1           # 不缩小：黑胶布只有 ~5px 宽，缩一半就断成虚线，环连不起来
+COARSE_SCALE = 2           # 缩一半处理（960x540，快约 4 倍）：纸面 445x309 -> 222x154 仍够大
 COARSE_W = ALIGN_UP(DETECT_WIDTH // COARSE_SCALE, 16)
 COARSE_H = DETECT_HEIGHT // COARSE_SCALE
 
@@ -103,6 +103,7 @@ CENTER_H = 0.55                # 中心区高度占比（收紧）
 # 中间帧直接复用上一次结果 —— 这是最省的一刀，实测能省掉一半的
 # find_rects 时间（find_rects 是整条链路里最贵的一步）。
 REFINE_EVERY = 2
+PAPER_UPDATE_EVERY = 10    # 白纸模式每 N 帧重算一次（纸基本不动）
 # 放大显示的上限。之前是直接铺满 1920x1080（157 万像素插值），
 # 那是锁定后帧率掉到 10 的主要原因；识别本身只有 464x352（16 万像素）。
 ZOOM_MAX_W = 800
@@ -416,8 +417,11 @@ def find_paper_corners(gray):
     cx = sum(p[0] for p in pts) / 4.0
     cy = sum(p[1] for p in pts) / 4.0
     k = 1.0 + TAPE_RATIO * 2.0
-    out = [[cx + (p[0] - cx) * k, cy + (p[1] - cy) * k] for p in pts]
-    return order_pts(out), (best.x(), best.y(), best.w(), best.h())
+    out = [[(cx + (p[0] - cx) * k) * COARSE_SCALE,
+            (cy + (p[1] - cy) * k) * COARSE_SCALE] for p in pts]
+    box = (best.x() * COARSE_SCALE, best.y() * COARSE_SCALE,
+           best.w() * COARSE_SCALE, best.h() * COARSE_SCALE)
+    return order_pts(out), box
 
 
 def find_black_box(gray):
@@ -713,7 +717,7 @@ def capture_picture():
                 # 白纸模式：四角已由纸面直接给出，不需要 ROI 精定位。
                 # 每 REFINE_EVERY 帧重算一次（纸不动，没必要每帧算）
                 mode = "paper"
-                if (hold_corners is None) or (frame % REFINE_EVERY == 0):
+                if (hold_corners is None) or (frame % PAPER_UPDATE_EVERY == 0):
                     gray2 = img.copy(x_size=COARSE_W, y_size=COARSE_H)
                     gray2 = gray2.to_grayscale(copy=True)
                     pc, pb = find_paper_corners(gray2)
