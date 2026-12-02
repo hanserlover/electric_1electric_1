@@ -87,7 +87,7 @@ PAPER_RANGE = (140, 255)       # 纸面灰度区间；找不到纸就往下调�
 PAPER_ASPECT_MIN = 1.05        # 长宽比下限（A4 竖放 1.414 / 横放 0.707）
 PAPER_ASPECT_MAX = 2.00
 PAPER_AREA_MIN = 0.010         # 纸面至少占画面 1%
-PAPER_AREA_MAX = 0.60          # 超过 60% 说明和背景粘连
+PAPER_AREA_MAX = 0.22          # 实测真纸面约 6~12%，背景白墙能到 28%，用它分开
 TAPE_RATIO = 0.0476            # 胶布 10mm / 纸宽 210mm
 
 CENTER_PRIOR = True
@@ -611,6 +611,8 @@ def capture_picture():
 
     locked = False
     lock_source = None
+    last_paper = None
+    paper_stable = 0
     roi = None
     corners = None
     hold_corners = None
@@ -642,6 +644,23 @@ def capture_picture():
                 paper_done = False
                 if PAPER_FIRST:
                     pc, pb = find_paper_corners(gray)
+                    # 多帧一致性：单帧误检很常见（背景白墙、反光），
+                    # 要求连续几帧的框尺寸接近才认
+                    if pc is not None and last_paper is not None:
+                        d0 = abs(pb[2] - last_paper[0])
+                        d1 = abs(pb[3] - last_paper[1])
+                        if (d0 > max(8, pb[2] * 0.15) or
+                                d1 > max(8, pb[3] * 0.15)):
+                            paper_stable = 0
+                        else:
+                            paper_stable += 1
+                    elif pc is not None:
+                        paper_stable = 0
+                    if pc is not None:
+                        last_paper = (pb[2], pb[3])
+                    if pc is not None and paper_stable + 1 < NEED_STABLE:
+                        paper_done = True          # 先不锁，继续观察
+                        pc = None
                     if pc is not None:
                         corners = pc
                         hold_corners = pc
