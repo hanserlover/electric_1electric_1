@@ -83,6 +83,14 @@ MAX_BOX_RATIO = 0.45
 # 灰度和黑胶布重叠，靠阈值分不开，只能靠位置排除。
 # 只接受「中心落在画面中央 CENTER_W x CENTER_H 范围内」的候选框。
 # 白纸优先定位：纸面是画面里最亮的区，比黑框(和暗背景同灰度)好认得多
+# ---- 激光光斑检测 ----
+# 现场确认：蓝色激光点在纸面上清晰可见，颜色与纸/黑框完全不同。
+# LAB 阈值：(L_min,L_max, A_min,A_max, B_min,B_max)
+#   蓝色激光：亮度高(L 高)，B 通道偏负(蓝)
+SPOT_ENABLE = True
+SPOT_THRESHOLD = (55, 100, -45, 35, -90, -20)
+SPOT_PIXELS_MIN = 3           # 光斑只有几个像素，门槛要低
+
 PAPER_FIRST = True
 PAPER_RANGE = (49, 162)        # 现场阈值编辑器实测：纸面落在 49~162，黑框 <49
 PAPER_ASPECT_MIN = 1.05        # 长宽比下限（A4 竖放 1.414 / 横放 0.707）
@@ -426,6 +434,36 @@ def has_dark_border(gray, b):
     return (dark_px / perim) >= MIN_DARK_PER_PERIM
 
 
+def find_laser_spot(img):
+    """
+    找激光光斑，返回 (cx, cy, pixels) 或 None。
+
+    蓝色激光在 LAB 里是「亮 + B 通道偏负」，纸面和黑框都不落在这个区间，
+    所以颜色判据比亮度判据可靠得多（纸面反光也是亮的）。
+    """
+    best = None
+    best_px = 0
+    try:
+        for b in img.find_blobs([SPOT_THRESHOLD],
+                                pixels_threshold=SPOT_PIXELS_MIN,
+                                area_threshold=SPOT_PIXELS_MIN):
+            px = b.pixels()
+            # 光斑是小而亮的点，太大的块多半是别的东西
+            if b.w() > 40 or b.h() > 40:
+                continue
+            if px > best_px:
+                best_px = px
+                best = b
+    except BaseException as e:
+        if not gotattr_warned[0]:
+            gotattr_warned[0] = True
+            print("光斑检测异常:", e)
+        return None
+    if best is None:
+        return None
+    return (best.cx(), best.cy(), best.pixels())
+
+
 def find_paper_corners(gray):
     """
     找白纸并直接给出黑框四角，返回 (四点, (x,y,w,h)) 或 (None, None)。
@@ -667,6 +705,8 @@ def capture_picture():
     lock_source = None
     last_paper = None
     paper_stable = 0
+    gotattr_warned = [False]
+    spot = None
     roi = None
     corners = None
     hold_corners = None
