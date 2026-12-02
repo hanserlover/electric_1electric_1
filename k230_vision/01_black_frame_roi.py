@@ -28,7 +28,7 @@ DISPLAY_MODE = "HDMI"      # "HDMI"（LT9611，1080P）/ "LCD"（ST7701，800x48
 # ============================================================
 DETECT_WIDTH = ALIGN_UP(1920, 16)
 DETECT_HEIGHT = 1080
-COARSE_SCALE = 2           # 粗定位把图缩几倍（2 => 960x540）
+COARSE_SCALE = 1           # 不缩小：黑胶布只有 ~5px 宽，缩一半就断成虚线，环连不起来
 COARSE_W = ALIGN_UP(DETECT_WIDTH // COARSE_SCALE, 16)
 COARSE_H = DETECT_HEIGHT // COARSE_SCALE
 
@@ -50,8 +50,8 @@ FRAME_IS_SELECTED = False
 # 4. 找框判据（已按实测填好：靶纸框 596x434、pixels 43126、density 0.144）
 #    靶纸放远检不到时，把 BOX_SIDE_MIN / BLACK_PIXELS_MIN 按比例调小
 # ============================================================
-BOX_SIDE_MIN = 36          # 实测粗图 w=146 h=106，取 min 的 35%
-BLACK_PIXELS_MIN = 256     # 实测环像素 1283，取 20%
+BOX_SIDE_MIN = 72          # 1920 尺度：实测 w=139 h=94 的 1/2 尺度是 70，这里取整
+BLACK_PIXELS_MIN = 1024    # 1920 尺度：环像素约 4300 的 1/4
 HOLLOW_MIN = 0.050         # 实测 den=0.172，向下留余量
 HOLLOW_MAX = 0.310         # 实测 den=0.172，向上留余量
 ASPECT_MIN = 0.30          # 短边/长边 下限（A4 = 0.707）
