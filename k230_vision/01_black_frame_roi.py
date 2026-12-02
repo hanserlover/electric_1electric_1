@@ -23,6 +23,12 @@ from machine import FPIOA, UART
 # ============================================================
 DISPLAY_MODE = "LCD"       # LCD=板载屏幕(800x480 ST7701)；VIRT=只推 IDE 帧缓冲；HDMI=外部显示器
 
+# 脱机运行：没有 IDE 时把 to_ide 关掉，避免往不存在的帧缓冲推流
+TO_IDE = True                  # 连 IDE 调试时 True；纯脱机可设 False
+# 运行日志写 SD 卡：脱机时没有终端，出问题只能靠这个文件排查
+LOG_PATH = "/sdcard/k230_run.log"
+LOG_ENABLE = True
+
 # ============================================================
 # 2. 采集参数
 # ============================================================
@@ -212,6 +218,17 @@ def build_ranges():
     print("[range] 找框 =", blob_range, " 二值化置白 =", dark_range)
 
 
+def log_to_file(msg):
+    """脱机运行时没有终端，把关键信息写进 SD 卡，事后可读"""
+    if not LOG_ENABLE:
+        return
+    try:
+        with open(LOG_PATH, "a") as f:
+            f.write(msg + "\n")
+    except BaseException:
+        pass
+
+
 def show_exc(e):
     """
     打印异常。有些 CanMV 固件（如 0.4.0）没有 sys.print_exception，
@@ -237,14 +254,14 @@ def camera_init():
     # ---------- 显示器 ----------
     if DISPLAY_MODE == "HDMI":
         display_w, display_h = 1920, 1080
-        Display.init(Display.LT9611, width=display_w, height=display_h, to_ide=True)
+        Display.init(Display.LT9611, width=display_w, height=display_h, to_ide=TO_IDE)
     elif DISPLAY_MODE == "LCD":
         display_w, display_h = 800, 480
-        Display.init(Display.ST7701, width=display_w, height=display_h, to_ide=True)
+        Display.init(Display.ST7701, width=display_w, height=display_h, to_ide=TO_IDE)
     else:
         # VIRT 用与采集相同的分辨率：1:1 直通，不缩放、不插值，最稳
         display_w, display_h = DETECT_WIDTH, DETECT_HEIGHT
-        Display.init(Display.VIRT, width=display_w, height=display_h, fps=30, to_ide=True)
+        Display.init(Display.VIRT, width=display_w, height=display_h, fps=30, to_ide=TO_IDE)
 
     # ---------- 摄像头 ----------
     sensor = Sensor(width=DETECT_WIDTH, height=DETECT_HEIGHT)
@@ -1189,6 +1206,10 @@ def main():
     camera_is_init = False
     try:
         print("camera init")
+        log_to_file("==== start ====")
+        log_to_file("sensor=%s disp=%s uart=%s log=%s" % (
+            SENSOR_MODE_NAME, DISPLAY_MODE,
+            "on" if UART_ENABLE else "off", LOG_PATH))
         build_ranges()
         camera_init()
         camera_is_init = True
@@ -1197,6 +1218,7 @@ def main():
         capture_picture()
     except Exception as e:
         show_exc(e)
+        log_to_file("EXC: %r" % (e,))
     finally:
         uart_deinit()
         if camera_is_init:

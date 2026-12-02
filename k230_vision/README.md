@@ -19,6 +19,7 @@ k230_vision/
 ├─ PROTOCOL.md               K230 → STM32 串口协议 + STM32 参考代码
 ├─ TECH_DECISION.md          ★ 方案选型：灰度阈值 vs YOLO 的结论与理由
 ├─ ARCHITECTURE.md           ★ 算法逻辑：为什么这么做（先看这个）
+├─ STANDALONE.md             ★ 脱机运行：存成 /sdcard/main.py
 ├─ CALIBRATION.md            ★ 现场实测参数与踩坑记录（换场地必看）
 ├─ deprecated/               已放弃的 YOLO 路线，仅留档
 └─ tools/                    PC 端离线自检
