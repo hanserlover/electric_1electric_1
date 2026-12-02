@@ -164,23 +164,45 @@ def collect_blobs(gray):
         px = b.pixels()
         out.append({"x": b.x(), "y": b.y(), "w": w, "h": h,
                     "px": px, "d": px / float(w * h)})
-    out.sort(key=lambda v: -(v["w"] * v["h"]))
+    # 按「像不像 A4 空心黑框」排序，而不是按面积。
+    # 画面里更大的暗色块（阴影、桌沿、别处的黑胶布）经常把真黑框挤到后面，
+    # 按面积排会导致程序总是去分析错误的目标。
+    out.sort(key=score_blob)
     return out
 
 
+def score_blob(bl):
+    """越小越像 A4 空心黑框"""
+    w = bl["w"]
+    h = bl["h"]
+    d = bl["d"]
+    asp = max(w, h) / float(min(w, h))
+    return abs(d - TARGET_DEN) * 10.0 + abs(asp - TARGET_ASPECT)
+
+
 def check(bl):
-    """按主程序判据判定，返回 (是否通过, 原因)"""
+    """
+    按主程序判据判定，返回 (是否通过, 原因)。
+
+    核心只看两项：填充率 den 和长宽比 aspect —— 这两项决定了
+    「这是不是一个 A4 大小的空心黑框」。
+    尺寸(边长/像素数)只作为提示，不拒绝：纸离远了框会变小，
+    用固定门槛去卡会把正确的框也毙掉。
+    """
     w, h, d = bl["w"], bl["h"], bl["d"]
-    if w < BOX_SIDE_MIN or h < BOX_SIDE_MIN:
-        return False, "side<%d" % BOX_SIDE_MIN
     if min(w, h) < max(w, h) * ASPECT_MIN:
-        return False, "aspect"
-    if bl["px"] < BLACK_PIXELS_MIN:
-        return False, "px<%d" % BLACK_PIXELS_MIN
+        return False, "aspect%.2f" % (max(w, h) / float(min(w, h)))
     if d < HOLLOW_MIN:
-        return False, "den<%.2f 太细" % HOLLOW_MIN
+        return False, "den=%.3f 太细(碎片)" % d
     if d > HOLLOW_MAX:
-        return False, "den>%.2f 实心" % HOLLOW_MAX
+        return False, "den=%.3f 实心" % d
+    notes = []
+    if w < BOX_SIDE_MIN or h < BOX_SIDE_MIN:
+        notes.append("边小%d" % min(w, h))
+    if bl["px"] < BLACK_PIXELS_MIN:
+        notes.append("px%d" % bl["px"])
+    if notes:
+        return True, "PASS[" + ",".join(notes) + "]"
     return True, "PASS"
 
 
@@ -269,8 +291,7 @@ def print_report(blobs, gray_w, gray_h):
             passed = bl
         shown += 1
         if shown > MAX_LIST:
-            print("       ...")
-            break
+            continue                      # 继续找，只是不再逐行显示
         print("       w=%3d h=%3d px=%6d den=%.3f  %s" % (
             bl["w"], bl["h"], bl["px"], bl["d"], why))
 
