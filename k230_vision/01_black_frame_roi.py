@@ -152,7 +152,13 @@ UART_BAUDRATE = 115200
 # 课程例程里写 11/12（GPIO11/GPIO12）在排针上没有引出，接不到。
 UART_TX_PIN = 5            # GPIO5 -> STM32 USARTx_RX
 UART_RX_PIN = 6            # GPIO6 <- STM32 USARTx_TX
-SEND_EVERY = 1             # 二进制模式下每 N 帧发一帧
+SEND_EVERY = 1
+# ---- STM32 命令 ----
+# STM32 通过同一路 UART 的反向线（K230 GPIO6 <- STM32 PA2）发单字节命令：
+#   'S' (0x53) 开始发送    'P' (0x50) 暂停发送
+# 上电默认处于「运行」状态，收到 'P' 才停，这样即使命令线没接也能正常工作。
+CMD_ENABLE = True
+CMD_CHECK_EVERY = 5            # 每 N 帧查一次串口有无命令             # 二进制模式下每 N 帧发一帧
 ASCII_EVERY = 5            # 文本模式下每 N 帧发一行（刷太快看不清）
 
 # 发送模式：
@@ -770,6 +776,7 @@ def capture_picture():
     paper_stable = 0
     gotattr_warned = [False]
     spot = None
+    running = True          # 是否发送数据（可用 STM32 命令切换）
     roi = None
     corners = None
     hold_corners = None
@@ -788,6 +795,24 @@ def capture_picture():
             t0 = time.ticks_ms()
             frame += 1
             warm = (frame <= WARMUP_FRAMES)
+
+            # ---------- 命令 ----------
+            if CMD_ENABLE and uart is not None and (frame % CMD_CHECK_EVERY == 0):
+                try:
+                    if uart.any():
+                        _c = uart.read(1)
+                        if _c:
+                            _b = _c[0]
+                            if _b == 0x53:              # 'S'
+                                if not running:
+                                    print("[cmd] START")
+                                running = True
+                            elif _b == 0x50:            # 'P'
+                                if running:
+                                    print("[cmd] PAUSE")
+                                running = False
+                except BaseException:
+                    pass
 
             # ---------- 0. 激光光斑 ----------
             # 每 2 帧检测一次：光斑位置不会突变，降频省下的时间很可观

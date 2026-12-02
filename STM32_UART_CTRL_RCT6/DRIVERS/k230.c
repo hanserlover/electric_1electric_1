@@ -139,6 +139,25 @@ void USART2_IRQHandler(void)
 }
 
 /**
+	*	@brief		向 K230 发单字节命令（USART2_TX -> K230 的 RX）
+	*	@param		cmd：'S'(0x53) 开始发送 / 'P'(0x50) 暂停发送
+	*	@retval		无
+	*/
+void k230_send_cmd(uint8_t cmd)
+{
+	while(USART_GetFlagStatus(USART2, USART_FLAG_TXE) == RESET)
+	{
+	}
+
+	USART_SendData(USART2, (uint16_t)cmd);
+
+	while(USART_GetFlagStatus(USART2, USART_FLAG_TC) == RESET)
+	{
+	}
+}
+
+
+/**
 	*	@brief		超时计数（主循环里每 1ms 调一次）
 	*	@param		无
 	*	@retval		无
