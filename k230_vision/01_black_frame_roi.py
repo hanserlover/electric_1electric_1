@@ -26,8 +26,8 @@ DISPLAY_MODE = "VIRT"      # VIRT=画面推到 IDE 帧缓冲（调试首选）�
 # ============================================================
 # 2. 采集参数
 # ============================================================
-DETECT_WIDTH = ALIGN_UP(1920, 16)
-DETECT_HEIGHT = 1080
+DETECT_WIDTH = ALIGN_UP(1280, 16)
+DETECT_HEIGHT = 720
 COARSE_SCALE = 2           # 缩一半处理（960x540，快约 4 倍）：纸面 445x309 -> 222x154 仍够大
 COARSE_W = ALIGN_UP(DETECT_WIDTH // COARSE_SCALE, 16)
 COARSE_H = DETECT_HEIGHT // COARSE_SCALE
@@ -50,8 +50,8 @@ FRAME_IS_SELECTED = False
 # 4. 找框判据（已按实测填好：靶纸框 596x434、pixels 43126、density 0.144）
 #    靶纸放远检不到时，把 BOX_SIDE_MIN / BLACK_PIXELS_MIN 按比例调小
 # ============================================================
-BOX_SIDE_MIN = 72          # 1920 尺度：实测 w=139 h=94 的 1/2 尺度是 70，这里取整
-BLACK_PIXELS_MIN = 1024    # 1920 尺度：环像素约 4300 的 1/4
+BOX_SIDE_MIN = 48          # 1280 尺度（原 1920 下的 72 按 0.667 换算）
+BLACK_PIXELS_MIN = 455     # 1280 尺度（原 1024 按面积比 0.444 换算）
 HOLLOW_MIN = 0.060         # 阈值降到 40 后 den 会整体下降，这里先保守；
                               # 若误检大暗块仍混入，再逐步提到 0.09/0.11
 HOLLOW_MAX = 0.310         # 实测 den=0.172，向上留余量
