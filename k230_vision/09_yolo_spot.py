@@ -35,6 +35,8 @@ SCRIPT_VERSION = "09-yolo-spot-v1"
 # 1. 显示与采集
 # ============================================================
 DISPLAY_MODE = "LCD"           # LCD=板载屏幕800x480 / VIRT=IDE / HDMI
+# 摄像头接在哪个 MIPI 接口：0=CSI0  1=CSI1  2=CSI2
+SENSOR_ID = 0
 DET_W, DET_H = 640, 480        # CHN0：光斑检测 + 显示
 AI_W, AI_H = 640, 360          # CHN1：给 YOLO（16:9）
 
@@ -306,7 +308,8 @@ def camera_init():
         Display.init(Display.VIRT, width=display_w, height=display_h, fps=30, to_ide=TO_IDE)
     print("[cam] display %dx%d" % (display_w, display_h))
 
-    sensor = Sensor(width=DET_W, height=DET_H)
+    print("[cam] sensor id=%d" % SENSOR_ID)
+    sensor = Sensor(id=SENSOR_ID, width=DET_W, height=DET_H)
     sensor.reset()
 
     print("[cam] chn0 %dx%d RGB565" % (DET_W, DET_H))

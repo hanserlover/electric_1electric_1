@@ -33,6 +33,7 @@ LOG_ENABLE = True
 # 2. 采集参数
 # ============================================================
 SENSOR_MODE_NAME = "VGA"       # 640x480，用 media.sensor 的标准常量保证原生输出
+SENSOR_ID = 0                  # 摄像头接口：0=CSI0  1=CSI1  2=CSI2
 DETECT_WIDTH = ALIGN_UP(640, 16)
 DETECT_HEIGHT = 480
 COARSE_SCALE = 2           # 缩一半处理（960x540，快约 4 倍）：纸面 445x309 -> 222x154 仍够大
@@ -264,7 +265,8 @@ def camera_init():
         Display.init(Display.VIRT, width=display_w, height=display_h, fps=30, to_ide=TO_IDE)
 
     # ---------- 摄像头 ----------
-    sensor = Sensor(width=DETECT_WIDTH, height=DETECT_HEIGHT)
+    print("[cam] sensor id=%d" % SENSOR_ID)
+    sensor = Sensor(id=SENSOR_ID, width=DETECT_WIDTH, height=DETECT_HEIGHT)
     sensor.reset()
     # 尽量用 sensor 的标准模式常量：自定义宽高未必走原生输出，
     # 可能导致裁剪/异常缩放（1280x720 那次就是这样坏的）。
