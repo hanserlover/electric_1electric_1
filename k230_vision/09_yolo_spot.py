@@ -77,11 +77,7 @@ FRAME_LEN = 34
 # ============================================================
 # 5. 其它
 # ============================================================
-DRAW_LEVEL = 1                 # 0=只状态栏 1=框+四角+中心+光斑
-# YOLO 推理一次 24~28ms，是每帧最大的开销。纸不动没必要每帧推理：
-#   1 = 每帧都推理（最跟手）
-#   2 = 隔帧推理，中间帧复用上次结果（fps 明显提升，目标移动稍滞后一帧）
-YOLO_EVERY = 1
+DRAW_LEVEL = 1                 # 0=只状态栏 1=框+四角+光斑 2=再加ROI
 PRINT_EVERY = 10
 SHOW_EVERY = 1
 
@@ -371,8 +367,6 @@ def capture_picture():
     fps = time.clock()
     frame = 0
     last_send = 0
-    last_res = None
-    last_infer = 0
 
     while True:
         fps.tick()
@@ -386,15 +380,10 @@ def capture_picture():
             # ---------- 光斑 ----------
             spot = find_laser_spot(img0) if SPOT_ENABLE else None
 
-            # ---------- YOLO（可按 YOLO_EVERY 降频）----------
-            if (frame % YOLO_EVERY == 0) or (last_res is None):
-                t0 = time.ticks_ms()
-                res = yolo.run(arr)
-                last_infer = time.ticks_ms() - t0
-                last_res = res
-            else:
-                res = last_res
-            infer = last_infer
+            # ---------- YOLO ----------
+            t0 = time.ticks_ms()
+            res = yolo.run(arr)
+            infer = time.ticks_ms() - t0
 
             box = pick_box(res)
             corners = bbox_to_corners(box) if box is not None else None
@@ -420,12 +409,12 @@ def capture_picture():
                             max(0, min(DET_W - 46, px + 9)),
                             max(0, min(DET_H - 28, py - 26)),
                             20, "P%d" % (i + 1), color=(255, 255, 0))
-                if DRAW_LEVEL >= 1 and corners is not None:
+                if corners is not None:
                     ccx = int(sum(q[0] for q in corners) / 4.0)
                     ccy = int(sum(q[1] for q in corners) / 4.0)
                     img0.draw_cross(ccx, ccy, color=(255, 0, 255),
                                     size=10, thickness=2)
-                if DRAW_LEVEL >= 1 and spot is not None:
+                if spot is not None:
                     img0.draw_circle(int(spot[0]), int(spot[1]), 12,
                                      color=(0, 255, 255), thickness=3)
                     img0.draw_cross(int(spot[0]), int(spot[1]),
