@@ -80,6 +80,9 @@ FRAME_LEN = 34
 # 5. 其它
 # ============================================================
 DRAW_LEVEL = 1                 # 0=只状态栏 1=框+四角+光斑 2=再加ROI
+# 在画面正中心画一个白色圆圈+十字，仅用于目视核对（不参与任何计算、不传输）。
+# 等不需要时把 CENTER_MARK 设 False 即可，不影响其它逻辑。
+CENTER_MARK = True
 PRINT_EVERY = 10
 SHOW_EVERY = 1
 
@@ -393,6 +396,15 @@ def capture_picture():
 
             # ---------- 绘制 ----------
             if frame % SHOW_EVERY == 0:
+                if CENTER_MARK:
+                    mcx = DET_W // 2
+                    mcy = DET_H // 2
+                    img0.draw_circle(mcx, mcy, 22, color=(255, 255, 255), thickness=2)
+                    img0.draw_cross(mcx, mcy, color=(255, 255, 255),
+                                    size=14, thickness=2)
+                    img0.draw_string_advanced(mcx + 26, mcy - 12, 18,
+                                              "center", color=(255, 255, 255))
+
                 if DRAW_LEVEL >= 1 and box is not None:
                     img0.draw_rectangle(int(box[0]), int(box[1]),
                                         int(box[2]), int(box[3]),
