@@ -25,7 +25,7 @@ from media.display import *
 from media.media import *
 from machine import FPIOA, UART
 
-SCRIPT_VERSION = "10 two-stage v12 lab-probe"
+SCRIPT_VERSION = "10 two-stage v13 gray81"
 
 # ============================================================
 # 1. 采集与显示
@@ -45,10 +45,10 @@ SHOW_EVERY = 1
 # 改为找「白纸面」——纸是画面里最大的亮且中性色实心块，find_blobs 擅长，且快。
 # L 下限从 49 提到 80：黑胶布的 L 大约 50~70，原来的下限会把黑框
 # 也算成「纸面」，导致纸和白板连成一整块（实测 39%），怎么都切不开。
-# 六元组 = (L_min, L_max, A_min, A_max, B_min, B_max)
-# 上一版放到 (60,255,±40) 太宽：纸和背景连成一片被面积上限砍掉，
-# 只剩一小块碎片（asp2.0 就是碎片的形状）。收紧到只留「白」。
-PAPER_THRESHOLD = (78, 245, -28, 28, -28, 28)
+# 灰度二元组 (min, max)。用 IDE 阈值编辑器实测 81~255 效果最好：
+# 二值图里白纸是完整白块、黑框和背景全黑，纸面既没被黑框切开也没和背景粘连。
+# 比 LAB 六元组更稳（LAB 的 A/B 对光照变化敏感，灰度只看亮度）。
+PAPER_THRESHOLD = (81, 255)
 # 暗框：黑胶布是「暗色细环」。白板再亮也不含暗像素，所以这条路不受白板干扰。
 DARK_THRESHOLD = (0, 78)       # 灰度阈值；与上面的 L 下限配合，78 以下算胶布
 DARK_PIXELS_MIN = 40
