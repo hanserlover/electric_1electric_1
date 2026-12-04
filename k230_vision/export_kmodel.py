@@ -22,7 +22,7 @@ import cv2
 
 WEIGHTS = r"E:\electical_1\k230_vision\runs\obb_95img\weights\best.pt"
 ONNX_OUT = r"E:\electical_1\k230_vision\models\black_frame_obb_95.onnx"
-KMODEL_OUT = r"E:\electical_1\k230_vision\models\black_frame_obb_95.kmodel"
+KMODEL_OUT = r"E:\electical_1\k230_vision\models\black_frame_obb_95n.kmodel"
 CALIB_DIR = r"E:\electical_1\k230_vision\dataset_obb\images\train"
 
 
@@ -79,8 +79,12 @@ def compile_kmodel(onnx_path, imgsz=320, calib=20, version_key="auto"):
     compile_options.input_type = "uint8"
     compile_options.input_layout = "NCHW"
     compile_options.output_layout = "NCHW"
+    # 关键：ONNX 模型期望输入是 0~1（float），而 kmodel 输入是 0~255（uint8）。
+    # 用 std=255 让 nncase 在模型内部完成 0~255 -> 0~1 的归一化。
+    # 之前 std=1.0 表示「原样送入」，数值放大 255 倍，输出全是垃圾
+    # （表现为 K230 上满屏假框，而 PC 上用 ultralytics 却完全正常）。
     compile_options.mean = [0.0, 0.0, 0.0]
-    compile_options.std = [1.0, 1.0, 1.0]
+    compile_options.std = [255.0, 255.0, 255.0]
     compile_options.input_range = [0.0, 255.0]
 
     compiler = nncase.Compiler(compile_options)
