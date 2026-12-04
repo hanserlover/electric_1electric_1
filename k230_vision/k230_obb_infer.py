@@ -22,7 +22,7 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
-OBB_VERSION = "obb-infer v10  (打印原始数值)"
+OBB_VERSION = "obb-infer v11  (NMS 预计算 bbox)"
 KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
 CONF_TH = 0.35
@@ -41,33 +41,64 @@ def sigmoid(x):
     return 1.0 / (1.0 + math.exp(-x))
 
 
+def _bbox_of(pts):
+    """四点 -> 轴对齐包围盒 (x1,y1,x2,y2)，只算一次后面复用"""
+    x0 = x1 = pts[0][0]
+    y0 = y1 = pts[0][1]
+    for k in range(1, 4):
+        px = pts[k][0]
+        py = pts[k][1]
+        if px < x0:
+            x0 = px
+        elif px > x1:
+            x1 = px
+        if py < y0:
+            y0 = py
+        elif py > y1:
+            y1 = py
+    return (x0, y0, x1, y1)
+
+
+def _iou_bb(a, b):
+    """两个轴对齐框的 IoU。不用 min/max/生成器——MicroPython 上那类调用很慢。"""
+    x1 = a[0] if a[0] > b[0] else b[0]
+    y1 = a[1] if a[1] > b[1] else b[1]
+    x2 = a[2] if a[2] < b[2] else b[2]
+    y2 = a[3] if a[3] < b[3] else b[3]
+    iw = x2 - x1
+    ih = y2 - y1
+    if iw <= 0 or ih <= 0:
+        return 0.0
+    inter = iw * ih
+    aa = (a[2] - a[0]) * (a[3] - a[1])
+    ab = (b[2] - b[0]) * (b[3] - b[1])
+    u = aa + ab - inter
+    if u <= 0:
+        return 0.0
+    return inter / u
+
+
 def nms_rotated(boxes, scores, iou_th):
-    """简易旋转框 NMS（用四点是否相交的近似：按外接矩形做 NMS 足够用于单目标场景）"""
-    order = sorted(range(len(scores)), key=lambda i: -scores[i])
+    """旋转框 NMS（用轴对齐包围盒近似）。
+
+    先把每个框的 bbox 预计算一次，之后只做纯数值比较 ——
+    原来每次比较都现算四个点的 min/max（还是生成器表达式），
+    在 MicroPython 上慢到能把程序卡死。
+    """
+    n = len(scores)
+    bbs = [_bbox_of(boxes[i]) for i in range(n)]
+    order = sorted(range(n), key=lambda i: -scores[i])
     keep = []
     while order:
         i = order.pop(0)
         keep.append(i)
+        bi = bbs[i]
         rest = []
         for j in order:
-            if _rect_iou(boxes[i], boxes[j]) <= iou_th:
+            if _iou_bb(bi, bbs[j]) <= iou_th:
                 rest.append(j)
         order = rest
     return keep
-
-
-def _rect_iou(b1, b2):
-    x1 = max(min(p[0] for p in b1), min(p[0] for p in b2))
-    y1 = max(min(p[1] for p in b1), min(p[1] for p in b2))
-    x2 = min(max(p[0] for p in b1), max(p[0] for p in b2))
-    y2 = min(max(p[1] for p in b1), max(p[1] for p in b2))
-    inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
-    a1 = (max(p[0] for p in b1) - min(p[0] for p in b1)) * \
-         (max(p[1] for p in b1) - min(p[1] for p in b1))
-    a2 = (max(p[0] for p in b2) - min(p[0] for p in b2)) * \
-         (max(p[1] for p in b2) - min(p[1] for p in b2))
-    u = a1 + a2 - inter
-    return inter / u if u > 0 else 0.0
 
 
 def rbox_to_points(cx, cy, w, h, ang):
