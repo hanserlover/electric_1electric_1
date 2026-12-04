@@ -25,7 +25,7 @@ from media.display import *
 from media.media import *
 from machine import FPIOA, UART
 
-SCRIPT_VERSION = "10 dark-frame v3 broad"
+SCRIPT_VERSION = "10 dark-frame v4 fast"
 
 # ============================================================
 # 1. 采集与显示
@@ -42,9 +42,9 @@ SHOW_EVERY = 1
 RECT_THRESHOLD = 4500          # find_rects 边缘梯度门限；黑胶布是细线，梯度弱，要调小
 # 在缩小图上跑 find_rects：640x480 直接跑实测只有 2fps。
 # 缩一半后面积少 4 倍，find_rects 快很多，坐标再乘回去即可。
-COARSE_SCALE = 2
-COARSE_W = 640 // 2
-COARSE_H = 480 // 2
+COARSE_SCALE = 3
+COARSE_W = 640 // 3
+COARSE_H = 480 // 3
 FILTER_DIAG = [""]             # 最近一次各候选被过滤的原因
 A4_RATIO = 297.0 / 210.0       # 1.414
 ASPECT_MIN = 1.12              # 长宽比下限（透视会压缩）
@@ -316,7 +316,7 @@ def find_dark_frame(img):
 
         w1 = math.sqrt((pts[1][0] - pts[0][0]) ** 2 + (pts[1][1] - pts[0][1]) ** 2)
         h1 = math.sqrt((pts[3][0] - pts[0][0]) ** 2 + (pts[3][1] - pts[0][1]) ** 2)
-        if w1 < 12 or h1 < 12:
+        if w1 < 8 or h1 < 8:
             reasons.append("tiny")
             continue
         asp = max(w1, h1) / max(1e-6, min(w1, h1))
