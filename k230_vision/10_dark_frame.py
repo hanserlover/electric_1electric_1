@@ -25,7 +25,7 @@ from media.display import *
 from media.media import *
 from machine import FPIOA, UART
 
-SCRIPT_VERSION = "10 two-stage v9"
+SCRIPT_VERSION = "10 two-stage v10"
 
 # ============================================================
 # 1. 采集与显示
@@ -45,7 +45,9 @@ SHOW_EVERY = 1
 # 改为找「白纸面」——纸是画面里最大的亮且中性色实心块，find_blobs 擅长，且快。
 # L 下限从 49 提到 80：黑胶布的 L 大约 50~70，原来的下限会把黑框
 # 也算成「纸面」，导致纸和白板连成一整块（实测 39%），怎么都切不开。
-PAPER_THRESHOLD = (80, 205, -22, 22, -22, 22)   # LAB：白纸（L 高 + 中性色）
+# 先放宽到极限，确认能抓到纸；抓到后再逐步收紧
+# 六元组 = (L_min, L_max, A_min, A_max, B_min, B_max)
+PAPER_THRESHOLD = (60, 255, -40, 40, -40, 40)
 # 暗框：黑胶布是「暗色细环」。白板再亮也不含暗像素，所以这条路不受白板干扰。
 DARK_THRESHOLD = (0, 78)       # 灰度阈值；与上面的 L 下限配合，78 以下算胶布
 DARK_PIXELS_MIN = 40
@@ -54,8 +56,8 @@ DARK_AREA_MAX = 0.40
 DARK_HOLLOW_MAX = 0.75         # 环的填充率必须低（空心）才像框
 DARK_ASPECT_MIN = 1.05
 DARK_ASPECT_MAX = 1.95
-PAPER_PIXELS_MIN = 600
-PAPER_AREA_MIN = 0.008         # 占画面面积下限
+PAPER_PIXELS_MIN = 300
+PAPER_AREA_MIN = 0.004         # 占画面面积下限
 PAPER_AREA_MAX = 0.50          # 上限（白板在画面里约 40%，放宽才能通过）
 PAPER_SOLID_MIN = 0.62         # 实心度；白板被纸的黑框挖空后是环形，实心度会掉下去
 TAPE_EXPAND = 1.095            # 胶布 10mm / 纸宽 210mm = 4.76%，两侧各一条
@@ -299,6 +301,11 @@ def find_paper_bbox(img):
             best_score = score
             best = b
     if best is None:
+        # 打印前几个候选的尺寸，便于判断阈值松紧
+        info = ""
+        for b in blobs[:3]:
+            info += " [%dx%d px%d]" % (b.w(), b.h(), b.pixels())
+        print("[blob] n=%d%s" % (len(blobs), info))
         return None, "nopaper(%d)%s" % (len(blobs), (":" + reasons[0]) if reasons else "")
     return best, reasons[-1]
 
