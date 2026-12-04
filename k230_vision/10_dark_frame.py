@@ -25,7 +25,7 @@ from media.display import *
 from media.media import *
 from machine import FPIOA, UART
 
-SCRIPT_VERSION = "10 dark+paper v7"
+SCRIPT_VERSION = "10 dark+paper v8 Lsplit"
 
 # ============================================================
 # 1. 采集与显示
@@ -43,9 +43,11 @@ SHOW_EVERY = 1
 #   apriltag 为黑白方块标记设计，对「细边框」不敏感。实测 640x480 只有 2fps、
 #   213x160 更糟（黑胶布只剩 2~3 像素，梯度聚不起来），表现为「偶尔才能捕捉到」。
 # 改为找「白纸面」——纸是画面里最大的亮且中性色实心块，find_blobs 擅长，且快。
-PAPER_THRESHOLD = (49, 162, -18, 18, -18, 18)   # LAB：亮 + 中性色
+# L 下限从 49 提到 80：黑胶布的 L 大约 50~70，原来的下限会把黑框
+# 也算成「纸面」，导致纸和白板连成一整块（实测 39%），怎么都切不开。
+PAPER_THRESHOLD = (80, 205, -22, 22, -22, 22)   # LAB：白纸（L 高 + 中性色）
 # 暗框：黑胶布是「暗色细环」。白板再亮也不含暗像素，所以这条路不受白板干扰。
-DARK_THRESHOLD = (0, 95)       # 灰度阈值（2 元组）；胶布在逆光下并不很黑，上限要放宽
+DARK_THRESHOLD = (0, 78)       # 灰度阈值；与上面的 L 下限配合，78 以下算胶布
 DARK_PIXELS_MIN = 40
 DARK_AREA_MIN = 0.002          # 黑框占画面面积下限（环本身很小）
 DARK_AREA_MAX = 0.40
@@ -55,7 +57,7 @@ DARK_ASPECT_MAX = 1.95
 PAPER_PIXELS_MIN = 600
 PAPER_AREA_MIN = 0.008         # 占画面面积下限
 PAPER_AREA_MAX = 0.50          # 上限（白板在画面里约 40%，放宽才能通过）
-PAPER_SOLID_MIN = 0.55         # 实心度（纸面是实心的）
+PAPER_SOLID_MIN = 0.62         # 实心度；白板被纸的黑框挖空后是环形，实心度会掉下去
 TAPE_EXPAND = 1.095            # 胶布 10mm / 纸宽 210mm = 4.76%，两侧各一条
 FILTER_DIAG = [""]
 A4_RATIO = 297.0 / 210.0       # 1.414
