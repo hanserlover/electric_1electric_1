@@ -158,11 +158,29 @@ def main():
             img.draw_string_advanced(0, 0, 28, "n=%d %.1ffps" % (len(dets), clock.fps()),
                                      color=(255, 0, 0))
             Display.show_image(img)
+    except BaseException as _e:
+        # 把真正的异常打出来，不要被下面的清理代码盖掉
+        print("\n==== LOOP EXC ====")
+        print(repr(_e))
+        try:
+            import sys as _sys
+            _sys.print_exception(_e)
+        except BaseException:
+            pass
     finally:
-        kpu.deinit()
-        sensor.stop()
-        Display.deinit()
-        MediaManager.deinit()
+        # 清理一律容错：kpu 没有 deinit() 方法，各版本 API 也不一样
+        for _name, _fn in (
+                ("kpu.deinit", lambda: kpu.deinit()),
+                ("kpu.del", lambda: None),
+                ("sensor.stop", lambda: sensor.stop()),
+                ("Display.deinit", lambda: Display.deinit()),
+                ("MediaManager.deinit", lambda: MediaManager.deinit()),
+        ):
+            try:
+                _fn()
+            except BaseException as _ce:
+                print("[cleanup] %s 跳过: %r" % (_name, _ce))
+        print("cleanup done")
 
 
 if __name__ == "__main__":
