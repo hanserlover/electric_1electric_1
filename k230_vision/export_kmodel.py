@@ -21,8 +21,8 @@ import numpy as np
 import cv2
 
 WEIGHTS = r"E:\electical_1\k230_vision\runs\obb_95img\weights\best.pt"
-ONNX_OUT = r"E:\electical_1\k230_vision\models\black_frame_obb_95.onnx"
-KMODEL_OUT = r"E:\electical_1\k230_vision\models\black_frame_obb_95n.kmodel"
+ONNX_OUT = r"E:\electical_1\k230_vision\runs\obb_95img\weights\best.onnx"   # 带 NMS 的版本
+KMODEL_OUT = r"E:\electical_1\k230_vision\models\obb_nms_95.kmodel"
 CALIB_DIR = r"E:\electical_1\k230_vision\dataset_obb\images\train"
 
 
