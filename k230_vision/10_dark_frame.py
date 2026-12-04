@@ -25,7 +25,7 @@ from media.display import *
 from media.media import *
 from machine import FPIOA, UART
 
-SCRIPT_VERSION = "10 dark+paper v8 Lsplit"
+SCRIPT_VERSION = "10 two-stage v9"
 
 # ============================================================
 # 1. 采集与显示
@@ -239,157 +239,138 @@ def find_laser_spot(img):
 # ============================================================
 # 找唯一黑框
 # ============================================================
-def find_dark_frame(img):
-    """直接找暗色细环（黑胶布），不受前面白板/白墙干扰。
-
-    黑框是环形：blob.pixels() 只算环本身，远小于外接矩形面积，
-    所以「填充率低」是它最可靠的判据。
-    """
-    global LAST_DIAG
-    total = float(DET_W * DET_H)
-    best = None
-    best_score = -1.0
-    reasons = []
-
+def _blob_to_pts(b):
+    """blob -> 四点（优先 min_corners 的旋转矩形，失败则用 rect）"""
     try:
-        blobs = img.find_blobs([DARK_THRESHOLD],
-                               pixels_threshold=DARK_PIXELS_MIN,
-                               area_threshold=DARK_PIXELS_MIN,
-                               merge=True)
-    except BaseException as e:
-        return None, "dark fail %r" % (e,)
-
-    n_b = len(blobs)
-    for b in blobs:
-        bw = b.w()
-        bh = b.h()
-        if bw < 25 or bh < 25:
-            reasons.append("tiny")
-            continue
-        px = b.pixels()
-        box = float(bw * bh)
-        fill = px / total
-        if fill < DARK_AREA_MIN or fill > DARK_AREA_MAX:
-            reasons.append("f%.3f" % fill)
-            continue
-        hollow = px / box
-        if hollow > DARK_HOLLOW_MAX:
-            reasons.append("solid%.2f" % hollow)
-            continue
-        asp = max(bw, bh) / max(1e-6, min(bw, bh))
-        if asp < DARK_ASPECT_MIN or asp > DARK_ASPECT_MAX:
-            reasons.append("asp%.2f" % asp)
-            continue
-
-        s_asp = 1.0 - abs(asp - A4_RATIO) / A4_RATIO
-        # 越空心越像框；面积越大越可能是靶纸
-        score = s_asp * 3.0 + (1.0 - hollow) * 2.0 + min(fill, 0.20) * 8.0
-        reasons.append("OK%.2f" % score)
-        if score > best_score:
-            best_score = score
-            best = b
-
-    if best is None:
-        LAST_DIAG = "no-dark(%d)%s" % (n_b, (":" + ",".join(reasons[:2])) if reasons else "")
-        return None, LAST_DIAG
-
-    try:
-        mc = best.min_corners()
+        mc = b.min_corners()
     except BaseException:
         mc = None
-    pts = None
     if mc is not None and len(mc) == 4:
         pts = []
+        ok = True
         for q in mc:
             if isinstance(q, (tuple, list)):
                 pts.append((float(q[0]), float(q[1])))
             else:
-                pts = None
+                ok = False
                 break
-    if pts is None:
-        x, y, w2, h2 = best.rect()
-        pts = [(x, y + h2), (x + w2, y + h2), (x + w2, y), (x, y)]
-
-    LAST_DIAG = reasons[-1] if reasons else ""
-    return order_quad(pts), LAST_DIAG
+        if ok:
+            return pts
+    x, y, w2, h2 = b.rect()
+    return [(x, y + h2), (x + w2, y + h2), (x + w2, y), (x, y)]
 
 
-def find_paper_frame(img):
-    """找白纸面，四角外扩得到黑框四角。
-
-    返回 (四角, 诊断)。四角按 P1左下 P2右下 P3右上 P4左上。
-    """
-    global LAST_DIAG
+def find_paper_bbox(img):
+    """第一段：find_blobs 粗定位纸面，返回 (blob, 诊断)"""
     total = float(DET_W * DET_H)
     best = None
     best_score = -1.0
     reasons = []
-
     try:
         blobs = img.find_blobs([PAPER_THRESHOLD],
                                pixels_threshold=PAPER_PIXELS_MIN,
                                area_threshold=PAPER_PIXELS_MIN,
                                merge=True)
     except BaseException as e:
-        return None, "blob fail %r" % (e,)
-
-    n_b = len(blobs)
+        return None, "blobfail"
     for b in blobs:
         bw = b.w()
         bh = b.h()
-        if bw < 30 or bh < 30:
+        if bw < 24 or bh < 24:
             reasons.append("tiny")
             continue
         px = b.pixels()
         fill = px / total
-        if fill < PAPER_AREA_MIN:
-            reasons.append("small%.3f" % fill)
-            continue
-        if fill > PAPER_AREA_MAX:
-            reasons.append("big%.3f" % fill)
+        if fill < PAPER_AREA_MIN or fill > PAPER_AREA_MAX:
+            reasons.append("f%.3f" % fill)
             continue
         asp = max(bw, bh) / max(1e-6, min(bw, bh))
-        if asp < 1.05 or asp > 1.95:
+        if asp < 1.02 or asp > 2.10:
             reasons.append("asp%.2f" % asp)
             continue
         solid = px / float(bw * bh)
         if solid < PAPER_SOLID_MIN:
             reasons.append("sol%.2f" % solid)
             continue
-
         s_asp = 1.0 - abs(asp - A4_RATIO) / A4_RATIO
-        score = s_asp * 3.0 + solid * 2.0 + min(fill, 0.20) * 5.0
+        score = s_asp * 2.0 + solid * 2.0 + min(fill, 0.15) * 8.0
         reasons.append("OK%.2f" % score)
         if score > best_score:
             best_score = score
             best = b
-
     if best is None:
-        LAST_DIAG = "no-paper(%d)%s" % (n_b, (":" + ",".join(reasons[:2])) if reasons else "")
-        FILTER_DIAG[0] = LAST_DIAG
+        return None, "nopaper(%d)%s" % (len(blobs), (":" + reasons[0]) if reasons else "")
+    return best, reasons[-1]
+
+
+def find_frame(img):
+    """两段式：先 find_blobs 粗定位纸面，再在该 ROI 内 find_rects 出四边形。
+
+    为什么必须两段：
+      find_rects(apriltag) 对细边框不敏感，全图跑必然失败（实测"偶尔捕捉到"）。
+      但把搜索范围缩到纸面附近几十像素后，黑框占的像素比例大幅提高，
+      梯度就够强了 —— 同一个函数，输入范围决定成败。
+
+    返回 (四角, 诊断)。四角按 P1左下 P2右下 P3右上 P4左上。
+    """
+    global LAST_DIAG
+
+    paper, pdiag = find_paper_bbox(img)
+    if paper is None:
+        LAST_DIAG = pdiag
         return None, LAST_DIAG
 
-    # 内框四点
-    try:
-        mc = best.min_corners()
-    except BaseException:
-        mc = None
-    pts = None
-    if mc is not None and len(mc) == 4:
-        pts = []
-        for q in mc:
-            if isinstance(q, (tuple, list)):
-                pts.append((float(q[0]), float(q[1])))
-            else:
-                pts.append(None)
-        if None in pts:
-            pts = None
-    if pts is None:
-        # 退化为轴对齐矩形
-        x, y, w2, h2 = best.rect()
-        pts = [(x, y + h2), (x + w2, y + h2), (x + w2, y), (x, y)]
+    x, y, pw, ph = paper.rect()
+    # ROI 外扩 25%，保证把黑胶布整个包进来
+    pad = max(16, int(max(pw, ph) * 0.25))
+    rx = max(0, x - pad)
+    ry = max(0, y - pad)
+    rw = min(DET_W - rx, pw + pad * 2)
+    rh = min(DET_H - ry, ph + pad * 2)
+    if rw < 24 or rh < 24:
+        LAST_DIAG = "roi-tiny"
+        return None, LAST_DIAG
 
-    pts = order_quad(pts)
+    pts = None
+    how = ""
+
+    # 第二段：小 ROI 内找四边形（能贴合梯形）
+    try:
+        rects = img.find_rects(threshold=RECT_THRESHOLD,
+                               roi=(rx, ry, rw, rh))
+    except BaseException:
+        rects = []
+
+    best = None
+    best_score = -1.0
+    for r in rects:
+        cs = r.corners()
+        if len(cs) != 4:
+            continue
+        q = order_quad([(float(c[0]), float(c[1])) for c in cs])
+        w1 = math.sqrt((q[1][0] - q[0][0]) ** 2 + (q[1][1] - q[0][1]) ** 2)
+        h1 = math.sqrt((q[3][0] - q[0][0]) ** 2 + (q[3][1] - q[0][1]) ** 2)
+        if w1 < 16 or h1 < 16:
+            continue
+        asp = max(w1, h1) / max(1e-6, min(w1, h1))
+        if asp < 1.02 or asp > 2.20:
+            continue
+        qa = quad_area(q)
+        if qa < (pw * ph) * 0.35:
+            continue
+        score = 1.0 - abs(asp - A4_RATIO) / A4_RATIO + min(qa / float(pw * ph), 2.0) * 0.5
+        if score > best_score:
+            best_score = score
+            best = q
+
+    if best is not None:
+        pts = best
+        how = "rect"
+    else:
+        # 兜底：用纸面 blob 的最小外接矩形（只能旋转矩形）
+        pts = order_quad(_blob_to_pts(paper))
+        pts = order_quad([(p[0], p[1]) for p in pts])
+        how = "min"
 
     # 外扩：纸面(内框) -> 黑框(外框)
     cx = sum(q[0] for q in pts) / 4.0
@@ -397,8 +378,7 @@ def find_paper_frame(img):
     pts = [(cx + (q[0] - cx) * TAPE_EXPAND,
             cy + (q[1] - cy) * TAPE_EXPAND) for q in pts]
 
-    LAST_DIAG = reasons[-1] if reasons else ""
-    FILTER_DIAG[0] = LAST_DIAG
+    LAST_DIAG = "%s/%s" % (how, pdiag)
     return order_quad(pts), LAST_DIAG
 
 
@@ -466,13 +446,7 @@ def capture_picture():
             img = sensor.snapshot(chn=CAM_CHN_ID_0)
 
             spot = find_laser_spot(img) if SPOT_ENABLE else None
-            # 优先直接找黑框（不受白板干扰）；找不到再退回找纸面
-            corners, diag_d = find_dark_frame(img)
-            if corners is not None:
-                diag = "d:" + diag_d
-            else:
-                corners, diag_p = find_paper_frame(img)
-                diag = diag_d + " | " + diag_p
+            corners, diag = find_frame(img)
 
             if frame % SHOW_EVERY == 0:
                 if SPOT_ENABLE and spot is not None:
