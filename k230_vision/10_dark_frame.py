@@ -25,7 +25,7 @@ from media.display import *
 from media.media import *
 from machine import FPIOA, UART
 
-SCRIPT_VERSION = "10 two-stage v11"
+SCRIPT_VERSION = "10 two-stage v12 lab-probe"
 
 # ============================================================
 # 1. 采集与显示
@@ -63,6 +63,11 @@ PAPER_AREA_MAX = 0.50          # 上限（白板在画面里约 40%，放宽才�
 PAPER_SOLID_MIN = 0.62         # 实心度；白板被纸的黑框挖空后是环形，实心度会掉下去
 TAPE_EXPAND = 1.095            # 胶布 10mm / 纸宽 210mm = 4.76%，两侧各一条
 FILTER_DIAG = [""]
+
+# 临时标定用：打印画面中央区域的平均 LAB 值。
+# 用法：把靶纸白纸面对准画面正中央的白圈，看终端输出的 [lab] L=? A=? B=?
+# 拿到数值后把 PAPER_THRESHOLD 设成 L=(L-25, L+25)、A/B=(A±20, B±20) 即可。
+PRINT_LAB = True
 A4_RATIO = 297.0 / 210.0       # 1.414
 ASPECT_MIN = 1.12              # 长宽比下限（透视会压缩）
 ASPECT_MAX = 1.85              # 上限放宽（透视会让比例变大）；靠空心验证排除干扰
@@ -510,6 +515,13 @@ def capture_picture():
                 last_send = now
                 ok = corners is not None
                 send_frame(ok, DET_W, DET_H, corners if ok else None, spot)
+
+            if PRINT_LAB and frame % 15 == 0:
+                try:
+                    st = img.get_statistics(roi=(DET_W // 2 - 90, DET_H // 2 - 60, 180, 120))
+                    print("[lab] L=%d A=%d B=%d" % (st.l_mean(), st.a_mean(), st.b_mean()))
+                except BaseException:
+                    pass
 
             frame += 1
             if frame == 1 or frame % 10 == 0:
