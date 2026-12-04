@@ -22,6 +22,7 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
+OBB_VERSION = "obb-infer v3  (draw_image x_scale + 灰底)"
 KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
 CONF_TH = 0.35
@@ -114,6 +115,10 @@ def decode(outputs, ratio, pad_x, pad_y):
 
 
 def main():
+    print("=== OBB 推理测试 ===")
+    print("版本:", OBB_VERSION)
+    print("模型:", KMODEL_PATH)
+    print("[cam] sensor id=%d" % SENSOR_ID)
     sensor = Sensor(id=SENSOR_ID)
     sensor.reset()
     sensor.set_framesize(width=800, height=480, chn=CAM_CHN_ID_0)
