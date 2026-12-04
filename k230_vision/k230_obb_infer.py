@@ -22,7 +22,7 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
-OBB_VERSION = "obb-infer v11  (NMS 预计算 bbox)"
+OBB_VERSION = "obb-infer v12  (decode 前抽样打印)"
 KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
 CONF_TH = 0.35
@@ -266,6 +266,22 @@ def main():
 
             if frame <= 2:
                 print("[dbg] outs shapes:", [getattr(o, "shape", "?") for o in outs])
+                # 在 decode 之前直接抽样打印原始输出，即使 decode 卡住也能看到数值。
+                # 重点判断 cx/cy/w/h 是归一化(0~1)还是像素(0~320)。
+                try:
+                    _a = outs[0].tolist()
+                    _blk = _a[0]
+                    _n = len(_blk[4])
+                    print("[raw] n=%d  (抽样)" % _n)
+                    _step = _n // 8 if _n > 8 else 1
+                    _i = 0
+                    while _i < _n:
+                        print("[raw] i=%4d cx=%7.3f cy=%7.3f w=%7.3f h=%7.3f sc=%7.3f ang=%7.3f" % (
+                            _i, _blk[0][_i], _blk[1][_i], _blk[2][_i],
+                            _blk[3][_i], _blk[4][_i], _blk[5][_i]))
+                        _i += _step
+                except BaseException as _re:
+                    print("[raw] 抽样失败:", repr(_re))
             _t = time.ticks_ms()
             dets = decode(outs, r, px, py)
             if frame <= 2:
