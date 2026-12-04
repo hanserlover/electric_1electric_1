@@ -22,7 +22,7 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
-OBB_VERSION = "obb-infer v9  (RGBP888 -> NCHW)"
+OBB_VERSION = "obb-infer v10  (打印原始数值)"
 KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
 CONF_TH = 0.35
@@ -30,6 +30,7 @@ IOU_TH = 0.45
 # NMS 是 O(n^2)，候选太多会卡死（MicroPython 上 300 个候选就要算 9 万次）。
 # 先按分数取前 MAX_CAND 个再做 NMS。
 MAX_CAND = 20
+_DBG_ONCE = [0]        # 只打印前几次，避免刷屏
 SENSOR_ID = 0             # 0=CSI0, 2=板载 CSI2
 
 # YOLO11-OBB 三个输出层的 stride
@@ -107,6 +108,21 @@ def decode(outputs, ratio, pad_x, pad_y):
         cs = blk[4]
         angs = blk[5]
         na = len(cs)
+        # 诊断：打印几个候选的原始数值，判断坐标是归一化(0~1)还是像素(0~320)
+        if _DBG_ONCE[0] < 3:
+            print("[raw] block%d n=%d" % (k, na))
+            shown = 0
+            for i in range(na):
+                sc = sigmoid(float(cs[i]))
+                if sc < 0.15:
+                    continue
+                print("[raw]  i=%4d sc=%.3f cx=%.2f cy=%.2f w=%.2f h=%.2f ang=%.2f" % (
+                    i, sc, float(xs[i]), float(ys[i]),
+                    float(ws[i]), float(hs[i]), float(angs[i])))
+                shown += 1
+                if shown >= 4:
+                    break
+            _DBG_ONCE[0] += 1
         for i in range(na):
             sc = sigmoid(float(cs[i]))
             if sc < CONF_TH:
