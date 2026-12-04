@@ -22,7 +22,7 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
-OBB_VERSION = "v15 no-sigmoid"
+OBB_VERSION = "v16 dump-input"
 KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
 CONF_TH = 0.20
@@ -248,6 +248,17 @@ def main():
             dst.draw_image(img, px, py, x_scale=r, y_scale=r)
             if frame <= 2:
                 print("[dbg] draw_image ok, dst=%dx%d" % (dst.width(), dst.height()))
+            # 把喂给模型的那张图存下来，直接看颜色/内容对不对
+            if frame == 3:
+                try:
+                    _jpg = dst.compress(quality=88)
+                    _f = open("/sdcard/obb_input.jpg", "wb")
+                    _f.write(_jpg)
+                    _f.close()
+                    logf("[dbg] 模型输入已存 /sdcard/obb_input.jpg (len=%d)" % len(_jpg))
+                except BaseException as _se:
+                    logf("[dbg] 存图失败: %r" % (_se,))
+
             buf = dst.bytearray()          # 320*320*3 = 307200
             if frame <= 2:
                 print("[dbg] buf len=%d (expect %d)" % (
