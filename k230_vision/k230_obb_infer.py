@@ -22,7 +22,7 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
-OBB_VERSION = "v16 dump-input"
+OBB_VERSION = "v17 csi2"
 # 用 95 张数据重训的模型（旧的 black_frame_obb.kmodel 仍在 SD 卡上可对比）
 KMODEL_PATH = "/sdcard/black_frame_obb_95.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
@@ -32,7 +32,7 @@ IOU_TH = 0.45
 # 先按分数取前 MAX_CAND 个再做 NMS。
 MAX_CAND = 20
 _DBG_ONCE = [0]        # 只打印前几次，避免刷屏
-SENSOR_ID = 0             # 0=CSI0, 2=板载 CSI2
+SENSOR_ID = 2             # 0=CSI0  1=CSI1  2=CSI2
 
 # YOLO11-OBB 三个输出层的 stride
 STRIDES = (8, 16, 32)
