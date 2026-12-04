@@ -23,7 +23,8 @@ from media.media import MediaManager
 
 # ================= 可调参数 =================
 OBB_VERSION = "v16 dump-input"
-KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
+# 用 95 张数据重训的模型（旧的 black_frame_obb.kmodel 仍在 SD 卡上可对比）
+KMODEL_PATH = "/sdcard/black_frame_obb_95.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
 CONF_TH = 0.20
 IOU_TH = 0.45
