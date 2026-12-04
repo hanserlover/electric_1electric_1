@@ -22,7 +22,7 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
-OBB_VERSION = "obb-infer v3  (draw_image x_scale + 灰底)"
+OBB_VERSION = "obb-infer v4  (KPU 先于 sensor.run)"
 KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
 CONF_TH = 0.35
@@ -125,10 +125,20 @@ def main():
     sensor.set_pixformat(Sensor.RGB565, chn=CAM_CHN_ID_0)
     Display.init(Display.ST7701, width=800, height=480, to_ide=True)
     MediaManager.init()
-    sensor.run()
 
+    # ---------- 顺序很重要 ----------
+    # 先把 KPU 模型加载好，再启动 sensor。
+    # 反过来（sensor.run 之后再 load_kmodel）会因为 media buffer 已经把内存
+    # 吃掉，KPU 拿不到连续内存而卡死在 load_kmodel（04 版就是这么挂的）。
+    print("[kpu] load_kmodel ...")
     kpu = nn.kpu()
     kpu.load_kmodel(KMODEL_PATH)
+    print("[kpu] model loaded")
+
+    print("[cam] sensor.run ...")
+    sensor.run()
+    print("[cam] running")
+
     clock = time.clock()
 
     try:
