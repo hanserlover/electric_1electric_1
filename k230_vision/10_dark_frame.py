@@ -25,7 +25,7 @@ from media.display import *
 from media.media import *
 from machine import FPIOA, UART
 
-SCRIPT_VERSION = "10 dark-frame v1"
+SCRIPT_VERSION = "10 dark-frame v2 coarse"
 
 # ============================================================
 # 1. 采集与显示
@@ -40,6 +40,12 @@ SHOW_EVERY = 1
 # 2. 找黑框参数
 # ============================================================
 RECT_THRESHOLD = 8000          # find_rects 边缘梯度门限，越小越灵敏
+# 在缩小图上跑 find_rects：640x480 直接跑实测只有 2fps。
+# 缩一半后面积少 4 倍，find_rects 快很多，坐标再乘回去即可。
+COARSE_SCALE = 2
+COARSE_W = 640 // 2
+COARSE_H = 480 // 2
+FILTER_DIAG = [""]             # 最近一次各候选被过滤的原因
 A4_RATIO = 297.0 / 210.0       # 1.414
 ASPECT_MIN = 1.12              # 长宽比下限（透视会压缩）
 ASPECT_MAX = 1.66              # 上限，1.78 的显示器被排除
@@ -219,7 +225,7 @@ def find_laser_spot(img):
 # ============================================================
 # 找唯一黑框
 # ============================================================
-def ring_dark_ratio(gray, pts, shrink=0.14):
+def ring_dark_ratio(gray, pts, gw, gh, shrink=0.14):
     """取四边形内缩一圈的像素带，统计暗像素比例"""
     n = 0
     dark = 0
@@ -240,14 +246,14 @@ def ring_dark_ratio(gray, pts, shrink=0.14):
             # 向内挪
             px = int(px + (icx - px) * t)
             py = int(py + (icy - py) * t)
-            if 0 <= px < DET_W and 0 <= py < DET_H:
+            if 0 <= px < gw and 0 <= py < gh:
                 n += 1
                 if gray.get_pixel(px, py) < DARK_LEVEL:
                     dark += 1
     return dark / float(n) if n > 0 else 0.0
 
 
-def inner_bright_ratio(gray, pts):
+def inner_bright_ratio(gray, pts, gw, gh):
     """框内部（内缩 25%）的亮像素比例"""
     n = 0
     bright = 0
@@ -265,7 +271,7 @@ def inner_bright_ratio(gray, pts):
                    pts[0][1] + (pts[1][1] - pts[0][1]) * u)
             px = int(top[0] + (bot[0] - top[0]) * v)
             py = int(top[1] + (bot[1] - top[1]) * v)
-            if 0 <= px < DET_W and 0 <= py < DET_H:
+            if 0 <= px < gw and 0 <= py < gh:
                 n += 1
                 if gray.get_pixel(px, py) > BRIGHT_LEVEL:
                     bright += 1
@@ -273,65 +279,80 @@ def inner_bright_ratio(gray, pts):
 
 
 def find_dark_frame(img):
-    """返回 (四角, 诊断字符串) 或 (None, 诊断)"""
+    """在缩小图上 find_rects，再换算回原图坐标。返回 (四角, 诊断)"""
     global LAST_DIAG
-    try:
-        gray = img.to_grayscale(copy=True)
-    except BaseException:
-        return None, "gray fail"
-
-    total = float(DET_W * DET_H)
+    total_c = float(COARSE_W * COARSE_H)
     best = None
     best_score = -1.0
-    diag_list = []
+    reasons = []
 
     try:
-        rects = img.find_rects(threshold=RECT_THRESHOLD)
+        small = img.copy(x_size=COARSE_W, y_size=COARSE_H)
+        gray = small.to_grayscale(copy=True)
+    except BaseException as e:
+        return None, "prep fail %r" % (e,)
+
+    try:
+        rects = small.find_rects(threshold=RECT_THRESHOLD)
     except BaseException as e:
         return None, "rects fail %r" % (e,)
 
+    n_rect = len(rects)
     for r in rects:
-        cs = r.corners()          # 4 个 (x,y)
+        cs = r.corners()
         if len(cs) != 4:
+            reasons.append("not4")
             continue
         pts = order_quad([(float(p[0]), float(p[1])) for p in cs])
 
-        # 面积
         area = quad_area(pts)
-        fill = area / total
-        if fill < AREA_MIN_RATIO or fill > AREA_MAX_RATIO:
+        fill = area / total_c
+        if fill < AREA_MIN_RATIO:
+            reasons.append("small%.3f" % fill)
+            continue
+        if fill > AREA_MAX_RATIO:
+            reasons.append("big%.3f" % fill)
             continue
 
-        # 长宽比
         w1 = math.sqrt((pts[1][0] - pts[0][0]) ** 2 + (pts[1][1] - pts[0][1]) ** 2)
         h1 = math.sqrt((pts[3][0] - pts[0][0]) ** 2 + (pts[3][1] - pts[0][1]) ** 2)
-        if w1 < 20 or h1 < 20:
+        if w1 < 12 or h1 < 12:
+            reasons.append("tiny")
             continue
         asp = max(w1, h1) / max(1e-6, min(w1, h1))
         if asp < ASPECT_MIN or asp > ASPECT_MAX:
+            reasons.append("asp%.2f" % asp)
             continue
 
-        # 空心验证
-        rd = ring_dark_ratio(gray, pts)
-        ib = inner_bright_ratio(gray, pts)
-        if rd < RING_DARK_MIN or ib < INNER_BRIGHT_MIN:
+        rd = ring_dark_ratio(gray, pts, COARSE_W, COARSE_H)
+        ib = inner_bright_ratio(gray, pts, COARSE_W, COARSE_H)
+        if rd < RING_DARK_MIN:
+            reasons.append("dark%.2f" % rd)
+            continue
+        if ib < INNER_BRIGHT_MIN:
+            reasons.append("bri%.2f" % ib)
             continue
 
-        # 评分：像 A4 + 面积适中 + 空心度高
         s_asp = 1.0 - abs(asp - A4_RATIO) / A4_RATIO
         score = s_asp * 3.0 + rd * 2.0 + ib + min(fill, 0.25) * 3.0
-        diag_list.append("%.2f/%.2f/%.2f sc%.2f" % (asp, rd, ib, score))
+        reasons.append("OK%.2f" % score)
         if score > best_score:
             best_score = score
             best = pts
 
+    small = None
     gray = None
+
     if best is None:
-        LAST_DIAG = "no-quad(%d)" % len(rects)
+        LAST_DIAG = "no-quad(%d)%s" % (n_rect, (":" + ",".join(reasons[:2])) if reasons else "")
+        FILTER_DIAG[0] = LAST_DIAG
         return None, LAST_DIAG
 
-    LAST_DIAG = diag_list[0] if diag_list else ""
-    return best, LAST_DIAG
+    # 缩图坐标 -> 原图坐标
+    pts = [(p[0] * COARSE_SCALE, p[1] * COARSE_SCALE) for p in best]
+    LAST_DIAG = reasons[-1] if reasons else ""
+    FILTER_DIAG[0] = LAST_DIAG
+    return order_quad(pts), LAST_DIAG
 
 
 # ============================================================
