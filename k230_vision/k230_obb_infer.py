@@ -22,11 +22,14 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
-OBB_VERSION = "obb-infer v7  (decode 提速)"
+OBB_VERSION = "obb-infer v8  (NMS 候选限 20)"
 KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
 CONF_TH = 0.35
 IOU_TH = 0.45
+# NMS 是 O(n^2)，候选太多会卡死（MicroPython 上 300 个候选就要算 9 万次）。
+# 先按分数取前 MAX_CAND 个再做 NMS。
+MAX_CAND = 20
 SENSOR_ID = 0             # 0=CSI0, 2=板载 CSI2
 
 # YOLO11-OBB 三个输出层的 stride
@@ -122,6 +125,12 @@ def decode(outputs, ratio, pad_x, pad_y):
             scores.append(sc)
     if not boxes:
         return []
+    n_raw = len(boxes)
+    # 按分数取前 MAX_CAND 个再做 NMS，否则 O(n^2) 会把程序卡死
+    if n_raw > MAX_CAND:
+        order = sorted(range(n_raw), key=lambda i: -scores[i])[:MAX_CAND]
+        boxes = [boxes[i] for i in order]
+        scores = [scores[i] for i in order]
     keep = nms_rotated(boxes, scores, IOU_TH)
     return [(boxes[i], scores[i]) for i in keep]
 
