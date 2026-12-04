@@ -20,10 +20,10 @@ import argparse
 import numpy as np
 import cv2
 
-WEIGHTS = r"E:\electical_1\k230_vision\runs\black_frame_obb\weights\best.pt"
-ONNX_OUT = r"E:\electical_1\k230_vision\models\black_frame_obb.onnx"
-KMODEL_OUT = r"E:\electical_1\k230_vision\models\black_frame_obb.kmodel"
-CALIB_DIR = r"E:\electical_1\k230_vision\dataset\images\train"
+WEIGHTS = r"E:\electical_1\k230_vision\runs\obb_95img\weights\best.pt"
+ONNX_OUT = r"E:\electical_1\k230_vision\models\black_frame_obb_95.onnx"
+KMODEL_OUT = r"E:\electical_1\k230_vision\models\black_frame_obb_95.kmodel"
+CALIB_DIR = r"E:\electical_1\k230_vision\dataset_obb\images\train"
 
 
 def export_onnx(imgsz=320):
