@@ -25,7 +25,7 @@ from media.display import *
 from media.media import *
 from machine import FPIOA, UART
 
-SCRIPT_VERSION = "10 dark+paper v6"
+SCRIPT_VERSION = "10 dark+paper v7"
 
 # ============================================================
 # 1. 采集与显示
@@ -45,16 +45,16 @@ SHOW_EVERY = 1
 # 改为找「白纸面」——纸是画面里最大的亮且中性色实心块，find_blobs 擅长，且快。
 PAPER_THRESHOLD = (49, 162, -18, 18, -18, 18)   # LAB：亮 + 中性色
 # 暗框：黑胶布是「暗色细环」。白板再亮也不含暗像素，所以这条路不受白板干扰。
-DARK_THRESHOLD = (0, 62)       # 灰度阈值（2 元组）
-DARK_PIXELS_MIN = 80
-DARK_AREA_MIN = 0.004          # 黑框占画面面积下限（环本身很小）
+DARK_THRESHOLD = (0, 95)       # 灰度阈值（2 元组）；胶布在逆光下并不很黑，上限要放宽
+DARK_PIXELS_MIN = 40
+DARK_AREA_MIN = 0.002          # 黑框占画面面积下限（环本身很小）
 DARK_AREA_MAX = 0.40
-DARK_HOLLOW_MAX = 0.55         # 环的填充率必须低（空心）才像框
+DARK_HOLLOW_MAX = 0.75         # 环的填充率必须低（空心）才像框
 DARK_ASPECT_MIN = 1.05
 DARK_ASPECT_MAX = 1.95
 PAPER_PIXELS_MIN = 600
 PAPER_AREA_MIN = 0.008         # 占画面面积下限
-PAPER_AREA_MAX = 0.35          # 上限（排除整片白墙/白板）
+PAPER_AREA_MAX = 0.50          # 上限（白板在画面里约 40%，放宽才能通过）
 PAPER_SOLID_MIN = 0.55         # 实心度（纸面是实心的）
 TAPE_EXPAND = 1.095            # 胶布 10mm / 纸宽 210mm = 4.76%，两侧各一条
 FILTER_DIAG = [""]
@@ -465,10 +465,12 @@ def capture_picture():
 
             spot = find_laser_spot(img) if SPOT_ENABLE else None
             # 优先直接找黑框（不受白板干扰）；找不到再退回找纸面
-            corners, diag = find_dark_frame(img)
-            if corners is None:
-                corners, diag2 = find_paper_frame(img)
-                diag = "p:" + diag2
+            corners, diag_d = find_dark_frame(img)
+            if corners is not None:
+                diag = "d:" + diag_d
+            else:
+                corners, diag_p = find_paper_frame(img)
+                diag = diag_d + " | " + diag_p
 
             if frame % SHOW_EVERY == 0:
                 if SPOT_ENABLE and spot is not None:
@@ -502,7 +504,7 @@ def capture_picture():
                 img.draw_string_advanced(
                     8, 6, 24,
                     "det=%d fps=%d %s" % (1 if corners is not None else 0,
-                                          int(fps.fps()), diag[:20]),
+                                          int(fps.fps()), diag[:26]),
                     color=(0, 255, 0))
                 # 版本号常显：确认 IDE 加载的是最新代码（改多次后极易加载旧版）
                 img.draw_string_advanced(8, 34, 18, SCRIPT_VERSION[:28],
