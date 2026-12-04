@@ -45,8 +45,17 @@ def load_obb_txt(txt_path, w, h):
 
 
 def save_obb_txt(txt_path, pts, w, h):
-    """四点 -> YOLO OBB txt（归一化）"""
-    line = "0 " + " ".join("%.6f %.6f" % (p[0] / w, p[1] / h) for p in pts)
+    """四点 -> YOLO OBB txt（归一化）。
+
+    坐标必须裁剪到 [0,1]：外扩 1.095 倍时靠近画面边缘的框会被推出边界，
+    出现负值或 >1 的坐标，训练时会被当成非法样本。
+    """
+    coords = []
+    for p in pts:
+        x = min(max(p[0] / float(w), 0.0), 1.0)
+        y = min(max(p[1] / float(h), 0.0), 1.0)
+        coords.append((x, y))
+    line = "0 " + " ".join("%.6f %.6f" % c for c in coords)
     with open(txt_path, "w") as f:
         f.write(line + "\n")
 
