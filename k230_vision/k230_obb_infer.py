@@ -22,7 +22,7 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
-OBB_VERSION = "v17 csi2"
+OBB_VERSION = "v18 auto-sig"
 # 用 95 张数据重训的模型（旧的 black_frame_obb.kmodel 仍在 SD 卡上可对比）
 KMODEL_PATH = "/sdcard/black_frame_obb_95.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
@@ -32,6 +32,7 @@ IOU_TH = 0.45
 # 先按分数取前 MAX_CAND 个再做 NMS。
 MAX_CAND = 20
 _DBG_ONCE = [0]        # 只打印前几次，避免刷屏
+SC_DIAG = {"min": 0.0, "max": 0.0, "sig": 0}   # 置信度范围与是否用了 sigmoid
 SENSOR_ID = 2             # 0=CSI0  1=CSI1  2=CSI2
 
 # YOLO11-OBB 三个输出层的 stride
@@ -153,11 +154,20 @@ def decode(outputs, ratio, pad_x, pad_y):
         cs = blk[4]
         angs = blk[5]
         na = len(cs)
+        # 自适应判断：模型输出的第 5 个通道到底是概率还是 logits。
+        #   概率  : 全部落在 0~1，直接用
+        #   logits: 出现负数或 >1，必须先 sigmoid
+        # 不同训练/导出设置会不一样，写死某一种必然踩坑。
+        _mx = max(cs)
+        _mn = min(cs)
+        _need_sig = (_mx > 1.0) or (_mn < 0.0)
+        SC_DIAG["min"] = _mn
+        SC_DIAG["max"] = _mx
+        SC_DIAG["sig"] = 1 if _need_sig else 0
+
         for i in range(na):
-            # 模型输出的第 5 个通道已经是 0~1 的概率，不需要再 sigmoid。
-            # 实测原始值：0.245 / 0.000 / 0.003 ……如果再过一遍 sigmoid，
-            # 全部被压到 0.5 附近，阈值形同虚设，2100 个候选全通过。
-            sc = float(cs[i])
+            _raw = float(cs[i])
+            sc = sigmoid(_raw) if _need_sig else _raw
             if sc < CONF_TH:
                 continue
             cx = float(xs[i])
@@ -315,6 +325,11 @@ def main():
             if frame <= 5:
                 img.draw_string_advanced(0, 34, 20, OBB_VERSION[:34],
                                          color=(255, 255, 0))
+                img.draw_string_advanced(
+                    0, 58, 18,
+                    "sc %.2f..%.2f %s" % (SC_DIAG["min"], SC_DIAG["max"],
+                                          "sig" if SC_DIAG["sig"] else "raw"),
+                    color=(255, 255, 0))
             Display.show_image(img)
     except BaseException as _e:
         # 把真正的异常打出来，不要被下面的清理代码盖掉
