@@ -25,7 +25,7 @@ from media.display import *
 from media.media import *
 from machine import FPIOA, UART
 
-SCRIPT_VERSION = "10 paper-frame v5"
+SCRIPT_VERSION = "10 dark+paper v6"
 
 # ============================================================
 # 1. 采集与显示
@@ -44,6 +44,14 @@ SHOW_EVERY = 1
 #   213x160 更糟（黑胶布只剩 2~3 像素，梯度聚不起来），表现为「偶尔才能捕捉到」。
 # 改为找「白纸面」——纸是画面里最大的亮且中性色实心块，find_blobs 擅长，且快。
 PAPER_THRESHOLD = (49, 162, -18, 18, -18, 18)   # LAB：亮 + 中性色
+# 暗框：黑胶布是「暗色细环」。白板再亮也不含暗像素，所以这条路不受白板干扰。
+DARK_THRESHOLD = (0, 62)       # 灰度阈值（2 元组）
+DARK_PIXELS_MIN = 80
+DARK_AREA_MIN = 0.004          # 黑框占画面面积下限（环本身很小）
+DARK_AREA_MAX = 0.40
+DARK_HOLLOW_MAX = 0.55         # 环的填充率必须低（空心）才像框
+DARK_ASPECT_MIN = 1.05
+DARK_ASPECT_MAX = 1.95
 PAPER_PIXELS_MIN = 600
 PAPER_AREA_MIN = 0.008         # 占画面面积下限
 PAPER_AREA_MAX = 0.35          # 上限（排除整片白墙/白板）
@@ -229,6 +237,81 @@ def find_laser_spot(img):
 # ============================================================
 # 找唯一黑框
 # ============================================================
+def find_dark_frame(img):
+    """直接找暗色细环（黑胶布），不受前面白板/白墙干扰。
+
+    黑框是环形：blob.pixels() 只算环本身，远小于外接矩形面积，
+    所以「填充率低」是它最可靠的判据。
+    """
+    global LAST_DIAG
+    total = float(DET_W * DET_H)
+    best = None
+    best_score = -1.0
+    reasons = []
+
+    try:
+        blobs = img.find_blobs([DARK_THRESHOLD],
+                               pixels_threshold=DARK_PIXELS_MIN,
+                               area_threshold=DARK_PIXELS_MIN,
+                               merge=True)
+    except BaseException as e:
+        return None, "dark fail %r" % (e,)
+
+    n_b = len(blobs)
+    for b in blobs:
+        bw = b.w()
+        bh = b.h()
+        if bw < 25 or bh < 25:
+            reasons.append("tiny")
+            continue
+        px = b.pixels()
+        box = float(bw * bh)
+        fill = px / total
+        if fill < DARK_AREA_MIN or fill > DARK_AREA_MAX:
+            reasons.append("f%.3f" % fill)
+            continue
+        hollow = px / box
+        if hollow > DARK_HOLLOW_MAX:
+            reasons.append("solid%.2f" % hollow)
+            continue
+        asp = max(bw, bh) / max(1e-6, min(bw, bh))
+        if asp < DARK_ASPECT_MIN or asp > DARK_ASPECT_MAX:
+            reasons.append("asp%.2f" % asp)
+            continue
+
+        s_asp = 1.0 - abs(asp - A4_RATIO) / A4_RATIO
+        # 越空心越像框；面积越大越可能是靶纸
+        score = s_asp * 3.0 + (1.0 - hollow) * 2.0 + min(fill, 0.20) * 8.0
+        reasons.append("OK%.2f" % score)
+        if score > best_score:
+            best_score = score
+            best = b
+
+    if best is None:
+        LAST_DIAG = "no-dark(%d)%s" % (n_b, (":" + ",".join(reasons[:2])) if reasons else "")
+        return None, LAST_DIAG
+
+    try:
+        mc = best.min_corners()
+    except BaseException:
+        mc = None
+    pts = None
+    if mc is not None and len(mc) == 4:
+        pts = []
+        for q in mc:
+            if isinstance(q, (tuple, list)):
+                pts.append((float(q[0]), float(q[1])))
+            else:
+                pts = None
+                break
+    if pts is None:
+        x, y, w2, h2 = best.rect()
+        pts = [(x, y + h2), (x + w2, y + h2), (x + w2, y), (x, y)]
+
+    LAST_DIAG = reasons[-1] if reasons else ""
+    return order_quad(pts), LAST_DIAG
+
+
 def find_paper_frame(img):
     """找白纸面，四角外扩得到黑框四角。
 
@@ -381,7 +464,11 @@ def capture_picture():
             img = sensor.snapshot(chn=CAM_CHN_ID_0)
 
             spot = find_laser_spot(img) if SPOT_ENABLE else None
-            corners, diag = find_paper_frame(img)
+            # 优先直接找黑框（不受白板干扰）；找不到再退回找纸面
+            corners, diag = find_dark_frame(img)
+            if corners is None:
+                corners, diag2 = find_paper_frame(img)
+                diag = "p:" + diag2
 
             if frame % SHOW_EVERY == 0:
                 if SPOT_ENABLE and spot is not None:
