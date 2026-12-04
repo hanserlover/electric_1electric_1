@@ -31,7 +31,7 @@ from media.display import *
 from media.media import *
 from machine import FPIOA, UART
 
-SCRIPT_VERSION = "11 obb-nms v1"
+SCRIPT_VERSION = "11 obb-nms v2 dbg"
 
 # ============================================================
 # 1. 采集与显示
@@ -364,6 +364,7 @@ def capture_picture():
             spot = find_laser_spot(img) if SPOT_ENABLE else None
 
             # ---------- 推理 ----------
+            t_inf = time.ticks_ms()
             tensor, r, px, py = letterbox_to_tensor(img)
             kpu.set_input_tensor(0, tensor)
             kpu.run()
@@ -371,6 +372,22 @@ def capture_picture():
             for i in range(kpu.outputs_size()):
                 o = kpu.get_output_tensor(i)
                 outs.append(o.to_numpy() if hasattr(o, "to_numpy") else o)
+            infer_ms = time.ticks_ms() - t_inf
+
+            if frame <= 2:
+                print("[dbg] infer %d ms, outs=%d shape=%s" % (
+                    infer_ms, len(outs),
+                    [getattr(o, "shape", "?") for o in outs]))
+                try:
+                    _a = outs[0].tolist()
+                    _rows = _a[0] if (len(_a) == 1 and isinstance(_a[0], (list, tuple))) else _a
+                    print("[dbg] rows=%d rowlen=%d" % (len(_rows), len(_rows[0])))
+                    for _i in range(5):
+                        _r = _rows[_i]
+                        print("[dbg] #%d %s" % (
+                            _i, " ".join("%.3f" % float(v) for v in _r)))
+                except BaseException as _e:
+                    print("[dbg] dump fail:", _e)
 
             dets = decode_nms(outs, r, px, py)
             if dets:
