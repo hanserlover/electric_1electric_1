@@ -22,7 +22,7 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
-OBB_VERSION = "obb-infer v12  (decode 前抽样打印)"
+OBB_VERSION = "obb-infer v13  (日志写SD卡)"
 KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
 CONF_TH = 0.35
@@ -35,6 +35,19 @@ SENSOR_ID = 0             # 0=CSI0, 2=板载 CSI2
 
 # YOLO11-OBB 三个输出层的 stride
 STRIDES = (8, 16, 32)
+
+
+LOG_PATH = "/sdcard/obb_debug.txt"
+
+
+def logf(msg):
+    """同时打印并写 SD 卡：终端输出会被刷掉，文件不会"""
+    print(msg)
+    try:
+        with open(LOG_PATH, "a") as f:
+            f.write(msg + "\n")
+    except BaseException:
+        pass
 
 
 def sigmoid(x):
@@ -185,6 +198,10 @@ def decode(outputs, ratio, pad_x, pad_y):
 def main():
     print("=== OBB 推理测试 ===")
     print("版本:", OBB_VERSION)
+    try:
+        open(LOG_PATH, "w").close()
+    except BaseException:
+        pass
     print("模型:", KMODEL_PATH)
     print("[cam] sensor id=%d" % SENSOR_ID)
     sensor = Sensor(id=SENSOR_ID)
@@ -272,11 +289,11 @@ def main():
                     _a = outs[0].tolist()
                     _blk = _a[0]
                     _n = len(_blk[4])
-                    print("[raw] n=%d  (抽样)" % _n)
+                    logf("[raw] n=%d  (抽样)" % _n)
                     _step = _n // 8 if _n > 8 else 1
                     _i = 0
                     while _i < _n:
-                        print("[raw] i=%4d cx=%7.3f cy=%7.3f w=%7.3f h=%7.3f sc=%7.3f ang=%7.3f" % (
+                        logf("[raw] i=%4d cx=%7.3f cy=%7.3f w=%7.3f h=%7.3f sc=%7.3f ang=%7.3f" % (
                             _i, _blk[0][_i], _blk[1][_i], _blk[2][_i],
                             _blk[3][_i], _blk[4][_i], _blk[5][_i]))
                         _i += _step
@@ -285,7 +302,7 @@ def main():
             _t = time.ticks_ms()
             dets = decode(outs, r, px, py)
             if frame <= 2:
-                print("[dbg] decode -> %d dets in %d ms" % (
+                logf("[dbg] decode -> %d dets in %d ms" % (
                     len(dets), time.ticks_ms() - _t))
             for pts, sc in dets:
                 for i in range(4):
