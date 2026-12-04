@@ -26,3 +26,5 @@ k230_vision/*.bin
 Thumbs.db
 desktop.ini
 .DS_Store
+
+k230_vision/dataset_obb/
