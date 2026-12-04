@@ -25,7 +25,7 @@ from media.display import *
 from media.media import *
 from machine import FPIOA, UART
 
-SCRIPT_VERSION = "10 two-stage v10"
+SCRIPT_VERSION = "10 two-stage v11"
 
 # ============================================================
 # 1. 采集与显示
@@ -45,9 +45,10 @@ SHOW_EVERY = 1
 # 改为找「白纸面」——纸是画面里最大的亮且中性色实心块，find_blobs 擅长，且快。
 # L 下限从 49 提到 80：黑胶布的 L 大约 50~70，原来的下限会把黑框
 # 也算成「纸面」，导致纸和白板连成一整块（实测 39%），怎么都切不开。
-# 先放宽到极限，确认能抓到纸；抓到后再逐步收紧
 # 六元组 = (L_min, L_max, A_min, A_max, B_min, B_max)
-PAPER_THRESHOLD = (60, 255, -40, 40, -40, 40)
+# 上一版放到 (60,255,±40) 太宽：纸和背景连成一片被面积上限砍掉，
+# 只剩一小块碎片（asp2.0 就是碎片的形状）。收紧到只留「白」。
+PAPER_THRESHOLD = (78, 245, -28, 28, -28, 28)
 # 暗框：黑胶布是「暗色细环」。白板再亮也不含暗像素，所以这条路不受白板干扰。
 DARK_THRESHOLD = (0, 78)       # 灰度阈值；与上面的 L 下限配合，78 以下算胶布
 DARK_PIXELS_MIN = 40
@@ -287,7 +288,7 @@ def find_paper_bbox(img):
             reasons.append("f%.3f" % fill)
             continue
         asp = max(bw, bh) / max(1e-6, min(bw, bh))
-        if asp < 1.02 or asp > 2.10:
+        if asp < 1.05 or asp > 1.80:
             reasons.append("asp%.2f" % asp)
             continue
         solid = px / float(bw * bh)
