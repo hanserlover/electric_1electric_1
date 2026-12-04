@@ -22,7 +22,7 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
-OBB_VERSION = "obb-infer v5  (VGA 640x480 + 预热)"
+OBB_VERSION = "obb-infer v6  (分步诊断)"
 KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
 CONF_TH = 0.35
@@ -156,6 +156,9 @@ def main():
             # 注意：必须用 RGB888（3 字节/像素），RGB565 是 2 字节/像素，
             # 320*320*2 = 204800 无法 reshape 成 (1,320,320,3) = 307200。
             r, px, py, nw, nh = letterbox_params(w, h, MODEL_SIZE)
+            if frame <= 2:
+                print("[dbg] letterbox r=%.4f pad=(%d,%d) size=(%d,%d)" % (
+                    r, px, py, nw, nh))
             dst = image.Image(MODEL_SIZE, MODEL_SIZE, image.RGB888)
             # 先铺灰底：letterbox 的空白区应该是 114 灰，否则会留黑/脏数据
             try:
@@ -166,13 +169,23 @@ def main():
             # draw_image 的参数是 (image, x, y, x_scale, y_scale, roi)，
             # x_scale 语义是「目标 = 源 × scale」，不是目标宽高
             dst.draw_image(img, px, py, x_scale=r, y_scale=r)
+            if frame <= 2:
+                print("[dbg] draw_image ok, dst=%dx%d" % (dst.width(), dst.height()))
             buf = dst.bytearray()          # 320*320*3 = 307200
+            if frame <= 2:
+                print("[dbg] buf len=%d (expect %d)" % (
+                    len(buf), MODEL_SIZE * MODEL_SIZE * 3))
             tensor = nn.from_numpy(
                 np.frombuffer(buf, dtype=np.uint8).reshape(
                     (1, MODEL_SIZE, MODEL_SIZE, 3)))
-
+            if frame <= 2:
+                print("[dbg] tensor ok")
             kpu.set_input_tensor(0, tensor)
+            if frame <= 2:
+                print("[dbg] set_input_tensor ok")
             kpu.run()
+            if frame <= 2:
+                print("[dbg] kpu.run ok")
             outs = []
             for i in range(kpu.outputs_size()):
                 o = kpu.get_output_tensor(i)
