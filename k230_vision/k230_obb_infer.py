@@ -22,7 +22,7 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
-OBB_VERSION = "obb-infer v6  (分步诊断)"
+OBB_VERSION = "obb-infer v7  (decode 提速)"
 KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
 CONF_TH = 0.35
@@ -90,17 +90,29 @@ def decode(outputs, ratio, pad_x, pad_y):
     boxes, scores = [], []
     # outputs: list of 3 tensors, 每个形状 (1, 6, A)
     for k, out in enumerate(outputs):
-        arr = np.array(out)             # ulab 数组
-        n_ch, na = arr.shape[1], arr.shape[2]
+        # 关键提速：ulab 数组逐元素索引非常慢（每次都要做对象转换），
+        # 先 tolist() 一次性转成 Python 列表，后面纯 list 访问快一个量级。
+        try:
+            arr = out.tolist()
+        except BaseException:
+            arr = np.array(out).tolist()
+        blk = arr[0]                    # [6][na]
+        xs = blk[0]
+        ys = blk[1]
+        ws = blk[2]
+        hs = blk[3]
+        cs = blk[4]
+        angs = blk[5]
+        na = len(cs)
         for i in range(na):
-            sc = sigmoid(float(arr[0, 4, i]))
+            sc = sigmoid(float(cs[i]))
             if sc < CONF_TH:
                 continue
-            cx = float(arr[0, 0, i])
-            cy = float(arr[0, 1, i])
-            bw = float(arr[0, 2, i])
-            bh = float(arr[0, 3, i])
-            ang = float(arr[0, 5, i])
+            cx = float(xs[i])
+            cy = float(ys[i])
+            bw = float(ws[i])
+            bh = float(hs[i])
+            ang = float(angs[i])
             # 反 letterbox 回原图坐标
             cx = (cx - pad_x) / ratio
             cy = (cy - pad_y) / ratio
@@ -191,7 +203,13 @@ def main():
                 o = kpu.get_output_tensor(i)
                 outs.append(o.to_numpy() if hasattr(o, "to_numpy") else o)
 
+            if frame <= 2:
+                print("[dbg] outs shapes:", [getattr(o, "shape", "?") for o in outs])
+            _t = time.ticks_ms()
             dets = decode(outs, r, px, py)
+            if frame <= 2:
+                print("[dbg] decode -> %d dets in %d ms" % (
+                    len(dets), time.ticks_ms() - _t))
             for pts, sc in dets:
                 for i in range(4):
                     x1, y1 = pts[i]
