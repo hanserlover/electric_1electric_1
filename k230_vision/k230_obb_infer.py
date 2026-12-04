@@ -22,7 +22,7 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
-OBB_VERSION = "obb-infer v4  (KPU 先于 sensor.run)"
+OBB_VERSION = "obb-infer v5  (VGA 640x480 + 预热)"
 KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
 CONF_TH = 0.35
@@ -121,7 +121,8 @@ def main():
     print("[cam] sensor id=%d" % SENSOR_ID)
     sensor = Sensor(id=SENSOR_ID)
     sensor.reset()
-    sensor.set_framesize(width=800, height=480, chn=CAM_CHN_ID_0)
+    # 用 VGA 640x480（标准 4:3）；800x480 是 5:3 非标准，部分 sensor 切不过去
+    sensor.set_framesize(width=640, height=480, chn=CAM_CHN_ID_0)
     sensor.set_pixformat(Sensor.RGB565, chn=CAM_CHN_ID_0)
     Display.init(Display.ST7701, width=800, height=480, to_ide=True)
     MediaManager.init()
@@ -138,13 +139,19 @@ def main():
     print("[cam] sensor.run ...")
     sensor.run()
     print("[cam] running")
+    # 等 sensor 稳定出帧，否则第一次 snapshot 可能阻塞
+    time.sleep_ms(300)
 
     clock = time.clock()
 
+    frame = 0
     try:
         while True:
             clock.tick()
             img = sensor.snapshot(chn=CAM_CHN_ID_0)
+            if frame < 3:
+                print("[cam] frame %d: %dx%d" % (frame, img.width(), img.height()))
+            frame += 1
             w, h = img.width(), img.height()            # --- 预处理（letterbox 到 320x320，RGB888，NHWC uint8）---
             # 注意：必须用 RGB888（3 字节/像素），RGB565 是 2 字节/像素，
             # 320*320*2 = 204800 无法 reshape 成 (1,320,320,3) = 307200。
