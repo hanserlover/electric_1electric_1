@@ -22,7 +22,7 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
-OBB_VERSION = "obb-infer v8  (NMS 候选限 20)"
+OBB_VERSION = "obb-infer v9  (RGBP888 -> NCHW)"
 KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
 CONF_TH = 0.35
@@ -180,15 +180,19 @@ def main():
             if frame <= 2:
                 print("[dbg] letterbox r=%.4f pad=(%d,%d) size=(%d,%d)" % (
                     r, px, py, nw, nh))
-            dst = image.Image(MODEL_SIZE, MODEL_SIZE, image.RGB888)
-            # 先铺灰底：letterbox 的空白区应该是 114 灰，否则会留黑/脏数据
+            # 关键：用 RGBP888（planar 布局：先全部 R、再全部 G、再全部 B）
+            # 它的内存顺序天生就是 CHW，正好对应模型要的 1x3x320x320（NCHW）。
+            # 之前用 RGB888（交错 RGBRGB...）喂成 NHWC，模型算出来全是垃圾，
+            # 表现为「检出一堆密集小框」。
+            dst = image.Image(MODEL_SIZE, MODEL_SIZE, image.RGBP888)
+            # 先铺灰底：letterbox 的空白区应该是 114 灰
             try:
                 dst.draw_rectangle(0, 0, MODEL_SIZE, MODEL_SIZE,
                                    color=(114, 114, 114), fill=True)
             except BaseException:
                 pass
-            # draw_image 的参数是 (image, x, y, x_scale, y_scale, roi)，
-            # x_scale 语义是「目标 = 源 × scale」，不是目标宽高
+            # draw_image 参数是 (image, x, y, x_scale, y_scale, roi)，
+            # x_scale 语义是「目标 = 源 × scale」
             dst.draw_image(img, px, py, x_scale=r, y_scale=r)
             if frame <= 2:
                 print("[dbg] draw_image ok, dst=%dx%d" % (dst.width(), dst.height()))
@@ -196,9 +200,10 @@ def main():
             if frame <= 2:
                 print("[dbg] buf len=%d (expect %d)" % (
                     len(buf), MODEL_SIZE * MODEL_SIZE * 3))
+            # RGBP888 是 planar，直接按 NCHW 解释
             tensor = nn.from_numpy(
                 np.frombuffer(buf, dtype=np.uint8).reshape(
-                    (1, MODEL_SIZE, MODEL_SIZE, 3)))
+                    (1, 3, MODEL_SIZE, MODEL_SIZE)))
             if frame <= 2:
                 print("[dbg] tensor ok")
             kpu.set_input_tensor(0, tensor)
