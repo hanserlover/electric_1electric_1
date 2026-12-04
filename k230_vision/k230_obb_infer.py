@@ -130,13 +130,13 @@ def main():
         while True:
             clock.tick()
             img = sensor.snapshot(chn=CAM_CHN_ID_0)
-            w, h = img.width(), img.height()
-
-            # --- 预处理：letterbox 到 320x320，RGB，NCHW uint8 ---
+            w, h = img.width(), img.height()            # --- 预处理（letterbox 到 320x320，RGB888，NHWC uint8）---
+            # 注意：必须用 RGB888（3 字节/像素），RGB565 是 2 字节/像素，
+            # 320*320*2 = 204800 无法 reshape 成 (1,320,320,3) = 307200。
             r, px, py, nw, nh = letterbox_params(w, h, MODEL_SIZE)
-            dst = image.Image(MODEL_SIZE, MODEL_SIZE, image.RGB565)
-            dst.draw_image(img, 0, 0, w, h, 0, 0, nw, nh)
-            buf = dst.bytearray()          # 320*320*2（RGB565）
+            dst = image.Image(MODEL_SIZE, MODEL_SIZE, image.RGB888)
+            dst.draw_image(img, 0, 0, w, h, px, py, nw, nh)
+            buf = dst.bytearray()          # 320*320*3 = 307200
             tensor = nn.from_numpy(
                 np.frombuffer(buf, dtype=np.uint8).reshape(
                     (1, MODEL_SIZE, MODEL_SIZE, 3)))
