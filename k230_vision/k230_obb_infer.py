@@ -22,10 +22,10 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
-OBB_VERSION = "v14 slim-diag"
+OBB_VERSION = "v15 no-sigmoid"
 KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
-CONF_TH = 0.35
+CONF_TH = 0.20
 IOU_TH = 0.45
 # NMS 是 O(n^2)，候选太多会卡死（MicroPython 上 300 个候选就要算 9 万次）。
 # 先按分数取前 MAX_CAND 个再做 NMS。
@@ -153,7 +153,10 @@ def decode(outputs, ratio, pad_x, pad_y):
         angs = blk[5]
         na = len(cs)
         for i in range(na):
-            sc = sigmoid(float(cs[i]))
+            # 模型输出的第 5 个通道已经是 0~1 的概率，不需要再 sigmoid。
+            # 实测原始值：0.245 / 0.000 / 0.003 ……如果再过一遍 sigmoid，
+            # 全部被压到 0.5 附近，阈值形同虚设，2100 个候选全通过。
+            sc = float(cs[i])
             if sc < CONF_TH:
                 continue
             cx = float(xs[i])
