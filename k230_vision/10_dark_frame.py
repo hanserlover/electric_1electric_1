@@ -25,7 +25,7 @@ from media.display import *
 from media.media import *
 from machine import FPIOA, UART
 
-SCRIPT_VERSION = "10 dark-frame v2 coarse"
+SCRIPT_VERSION = "10 dark-frame v3 broad"
 
 # ============================================================
 # 1. 采集与显示
@@ -39,7 +39,7 @@ SHOW_EVERY = 1
 # ============================================================
 # 2. 找黑框参数
 # ============================================================
-RECT_THRESHOLD = 8000          # find_rects 边缘梯度门限，越小越灵敏
+RECT_THRESHOLD = 4500          # find_rects 边缘梯度门限；黑胶布是细线，梯度弱，要调小
 # 在缩小图上跑 find_rects：640x480 直接跑实测只有 2fps。
 # 缩一半后面积少 4 倍，find_rects 快很多，坐标再乘回去即可。
 COARSE_SCALE = 2
@@ -48,7 +48,7 @@ COARSE_H = 480 // 2
 FILTER_DIAG = [""]             # 最近一次各候选被过滤的原因
 A4_RATIO = 297.0 / 210.0       # 1.414
 ASPECT_MIN = 1.12              # 长宽比下限（透视会压缩）
-ASPECT_MAX = 1.66              # 上限，1.78 的显示器被排除
+ASPECT_MAX = 1.85              # 上限放宽（透视会让比例变大）；靠空心验证排除干扰
 AREA_MIN_RATIO = 0.006         # 占画面面积下限 0.6%
 AREA_MAX_RATIO = 0.45          # 上限 45%
 # 「空心」验证：框外沿一圈应该是暗的、框内部应该是亮的
