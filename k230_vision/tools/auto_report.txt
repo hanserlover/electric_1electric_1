@@ -1,0 +1,37 @@
+id=1   lckfb_00002_800x480.jpg    OK   fill=0.114 aspect=1.22  | v=110 fill=0.512 asp=1.93 solid=0.83 score=2.39
+id=2   lckfb_00004_800x480.jpg    OK   fill=0.008 aspect=1.09  | v=110 fill=0.005 asp=1.20 solid=0.71 score=3.42
+id=3   lckfb_00005_800x480.jpg    FAIL 未检出四边形
+id=4   lckfb_00006_800x480.jpg    OK   fill=0.036 aspect=1.26  | v=150 fill=0.022 asp=1.26 solid=0.75 score=3.53
+id=5   lckfb_00007_800x480.jpg    OK   fill=0.071 aspect=1.22  | v=150 fill=0.009 asp=1.67 solid=0.74 score=3.38
+id=6   lckfb_00008_800x480.jpg    OK   fill=0.064 aspect=1.41  | v=110 fill=0.456 asp=1.92 solid=0.73 score=2.32
+id=7   lckfb_00009_800x480.jpg    FAIL 未检出四边形
+id=8   lckfb_00010_800x480.jpg    OK   fill=0.045 aspect=1.35  | v=110 fill=0.516 asp=1.59 solid=0.76 score=2.81
+id=9   lckfb_00011_800x480.jpg    OK   fill=0.044 aspect=1.31  | v=170 fill=0.003 asp=1.48 solid=0.77 score=3.67
+id=10  lckfb_00012_800x480.jpg    OK   fill=0.043 aspect=1.31  | v=170 fill=0.034 asp=1.50 solid=0.93 score=3.81
+id=11  lckfb_00013_800x480.jpg    OK   fill=0.058 aspect=1.50  | v=110 fill=0.096 asp=1.90 solid=0.81 score=3.12
+id=12  lckfb_00015_800x480.jpg    OK   fill=0.003 aspect=1.44  | v=110 fill=0.002 asp=1.48 solid=0.77 score=3.67
+id=13  lckfb_00016_800x480.jpg    OK   fill=0.176 aspect=1.29  | v=130 fill=0.112 asp=1.29 solid=0.76 score=3.58
+id=14  lckfb_00017_800x480.jpg    OK   fill=0.004 aspect=1.74  | v=170 fill=0.002 asp=1.74 solid=0.72 score=3.25
+id=15  lckfb_00018_800x480.jpg    OK   fill=0.011 aspect=1.19  | v=110 fill=0.017 asp=1.16 solid=0.84 score=3.47
+id=16  lckfb_00019_800x480.jpg    OK   fill=0.014 aspect=1.37  | v=130 fill=0.238 asp=1.34 solid=0.72 score=3.62
+id=17  lckfb_00020_800x480.jpg    OK   fill=0.012 aspect=1.34  | v=150 fill=0.010 asp=1.34 solid=0.97 score=3.87
+id=18  lckfb_00021_800x480.jpg    FAIL 未检出四边形
+id=19  lckfb_00023_800x480.jpg    OK   fill=0.027 aspect=1.10  | v=130 fill=0.493 asp=1.10 solid=0.75 score=2.60
+id=20  lckfb_00024_800x480.jpg    OK   fill=0.012 aspect=1.10  | v=170 fill=0.009 asp=1.12 solid=0.91 score=3.50
+id=21  lckfb_00026_800x480.jpg    OK   fill=0.020 aspect=1.32  | v=170 fill=0.015 asp=1.46 solid=0.93 score=3.87
+id=22  lckfb_00027_800x480.jpg    OK   fill=0.019 aspect=1.32  | v=110 fill=0.082 asp=1.56 solid=0.72 score=3.52
+id=23  lckfb_00028_800x480.jpg    OK   fill=0.211 aspect=1.34  | v=110 fill=0.143 asp=1.34 solid=0.81 score=3.71
+id=24  lckfb_00030_800x480.jpg    OK   fill=0.226 aspect=1.44  | v=110 fill=0.143 asp=1.44 solid=0.76 score=3.72
+id=25  lckfb_00032_800x480.jpg    OK   fill=0.004 aspect=1.69  | v=150 fill=0.003 asp=1.69 solid=0.71 score=3.32
+id=26  lckfb_00033_800x480.jpg    FAIL 未检出四边形
+id=27  lckfb_00034_800x480.jpg    OK   fill=0.027 aspect=1.21  | v=170 fill=0.016 asp=1.21 solid=0.71 score=3.42
+id=28  lckfb_00035_800x480.jpg    OK   fill=0.267 aspect=1.24  | v=110 fill=0.181 asp=1.24 solid=0.81 score=3.56
+id=29  lckfb_00036_800x480.jpg    OK   fill=0.006 aspect=1.32  | v=130 fill=0.004 asp=1.32 solid=0.84 score=3.71
+id=30  lckfb_00037_800x480.jpg    OK   fill=0.014 aspect=1.37  | v=150 fill=0.010 asp=1.40 solid=0.83 score=3.81
+id=31  lckfb_00038_800x480.jpg    OK   fill=0.019 aspect=1.15  | v=130 fill=0.012 asp=1.16 solid=0.78 score=3.42
+id=32  lckfb_00039_800x480.jpg    FAIL 未检出四边形
+id=33  lckfb_00040_800x480.jpg    OK   fill=0.014 aspect=1.15  | v=130 fill=0.010 asp=1.15 solid=0.91 score=3.53
+id=34  lckfb_00041_800x480.jpg    FAIL 未检出四边形
+id=35  lckfb_00042_800x480.jpg    OK   fill=0.010 aspect=1.31  | v=150 fill=0.008 asp=1.33 solid=0.91 score=3.79
+
+检出 29 / 35 张
