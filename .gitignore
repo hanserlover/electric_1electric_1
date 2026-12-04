@@ -1,4 +1,4 @@
-﻿# Python
+# Python
 __pycache__/
 *.pyc
 *.pyo
@@ -10,6 +10,17 @@ __pycache__/
 STM32_PUL_WHILE_RCT6/
 STM32_PUL_WHILE_RCT6_DIAG/
 参考_Arduino脉冲例程/
+
+# ---- 大文件：训练数据与模型产物（本地另存，不进 Git）----
+_work/
+k230_vision/dataset/
+k230_vision/models/
+k230_vision/runs/
+k230_vision/tmp/
+k230_vision/*.pt
+k230_vision/*.onnx
+k230_vision/*.kmodel
+k230_vision/*.bin
 
 # 系统文件
 Thumbs.db

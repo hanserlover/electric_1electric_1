@@ -1,0 +1,169 @@
+# -*- coding: utf-8 -*-
+"""
+K230 (CanMV) 端：黑框(01) OBB 推理示例
+配套模型：black_frame_obb.kmodel（输入 uint8 1x3x320x320，输出 1x6x2100）
+
+放在 TF 卡 /sdcard/ 下运行，模型与脚本同目录即可。
+
+输出格式（YOLO11-OBB）：
+    out[0, 0:4, i] = cx, cy, w, h   （相对 320x320 输入像素）
+    out[0, 4,   i] = 类别 "01" 的分数
+    out[0, 5,   i] = 旋转角 angle（弧度）
+"""
+import os
+import math
+import time
+
+import nncase_runtime as nn
+import ulab.numpy as np
+import image
+from media.sensor import Sensor, CAM_CHN_ID_0
+from media.display import Display
+from media.media import MediaManager
+
+# ================= 可调参数 =================
+KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
+MODEL_SIZE = 320          # 必须与训练/导出时一致
+CONF_TH = 0.35
+IOU_TH = 0.45
+SENSOR_ID = 0             # 0=CSI0, 2=板载 CSI2
+
+# YOLO11-OBB 三个输出层的 stride
+STRIDES = (8, 16, 32)
+
+
+def sigmoid(x):
+    return 1.0 / (1.0 + math.exp(-x))
+
+
+def nms_rotated(boxes, scores, iou_th):
+    """简易旋转框 NMS（用四点是否相交的近似：按外接矩形做 NMS 足够用于单目标场景）"""
+    order = sorted(range(len(scores)), key=lambda i: -scores[i])
+    keep = []
+    while order:
+        i = order.pop(0)
+        keep.append(i)
+        rest = []
+        for j in order:
+            if _rect_iou(boxes[i], boxes[j]) <= iou_th:
+                rest.append(j)
+        order = rest
+    return keep
+
+
+def _rect_iou(b1, b2):
+    x1 = max(min(p[0] for p in b1), min(p[0] for p in b2))
+    y1 = max(min(p[1] for p in b1), min(p[1] for p in b2))
+    x2 = min(max(p[0] for p in b1), max(p[0] for p in b2))
+    y2 = min(max(p[1] for p in b1), max(p[1] for p in b2))
+    inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    a1 = (max(p[0] for p in b1) - min(p[0] for p in b1)) * \
+         (max(p[1] for p in b1) - min(p[1] for p in b1))
+    a2 = (max(p[0] for p in b2) - min(p[0] for p in b2)) * \
+         (max(p[1] for p in b2) - min(p[1] for p in b2))
+    u = a1 + a2 - inter
+    return inter / u if u > 0 else 0.0
+
+
+def rbox_to_points(cx, cy, w, h, ang):
+    """xywhr -> 四个角点（与原图一致的图像坐标系）"""
+    cos_a, sin_a = math.cos(ang), math.sin(ang)
+    hw, hh = w / 2.0, h / 2.0
+    dx = (cos_a * hw, -sin_a * hh)
+    dy = (sin_a * hw, cos_a * hh)
+    return [
+        (cx - dx[0] - dy[0], cy - dx[1] - dy[1]),
+        (cx + dx[0] - dy[0], cy + dx[1] - dy[1]),
+        (cx + dx[0] + dy[0], cy + dx[1] + dy[1]),
+        (cx - dx[0] + dy[0], cy - dx[1] + dy[1]),
+    ]
+
+
+def letterbox_params(w, h, dst):
+    r = min(dst / h, dst / w)
+    nw, nh = int(round(w * r)), int(round(h * r))
+    return r, (dst - nw) // 2, (dst - nh) // 2, nw, nh
+
+
+def decode(outputs, ratio, pad_x, pad_y):
+    boxes, scores = [], []
+    # outputs: list of 3 tensors, 每个形状 (1, 6, A)
+    for k, out in enumerate(outputs):
+        arr = np.array(out)             # ulab 数组
+        n_ch, na = arr.shape[1], arr.shape[2]
+        for i in range(na):
+            sc = sigmoid(float(arr[0, 4, i]))
+            if sc < CONF_TH:
+                continue
+            cx = float(arr[0, 0, i])
+            cy = float(arr[0, 1, i])
+            bw = float(arr[0, 2, i])
+            bh = float(arr[0, 3, i])
+            ang = float(arr[0, 5, i])
+            # 反 letterbox 回原图坐标
+            cx = (cx - pad_x) / ratio
+            cy = (cy - pad_y) / ratio
+            bw /= ratio
+            bh /= ratio
+            boxes.append(rbox_to_points(cx, cy, bw, bh, ang))
+            scores.append(sc)
+    if not boxes:
+        return []
+    keep = nms_rotated(boxes, scores, IOU_TH)
+    return [(boxes[i], scores[i]) for i in keep]
+
+
+def main():
+    sensor = Sensor(id=SENSOR_ID)
+    sensor.reset()
+    sensor.set_framesize(width=800, height=480, chn=CAM_CHN_ID_0)
+    sensor.set_pixformat(Sensor.RGB565, chn=CAM_CHN_ID_0)
+    Display.init(Display.ST7701, width=800, height=480, to_ide=True)
+    MediaManager.init()
+    sensor.run()
+
+    kpu = nn.kpu()
+    kpu.load_kmodel(KMODEL_PATH)
+    clock = time.clock()
+
+    try:
+        while True:
+            clock.tick()
+            img = sensor.snapshot(chn=CAM_CHN_ID_0)
+            w, h = img.width(), img.height()
+
+            # --- 预处理：letterbox 到 320x320，RGB，NCHW uint8 ---
+            r, px, py, nw, nh = letterbox_params(w, h, MODEL_SIZE)
+            dst = image.Image(MODEL_SIZE, MODEL_SIZE, image.RGB565)
+            dst.draw_image(img, 0, 0, w, h, 0, 0, nw, nh)
+            buf = dst.bytearray()          # 320*320*2（RGB565）
+            tensor = nn.from_numpy(
+                np.frombuffer(buf, dtype=np.uint8).reshape(
+                    (1, MODEL_SIZE, MODEL_SIZE, 3)))
+
+            kpu.set_input_tensor(0, tensor)
+            kpu.run()
+            outs = []
+            for i in range(kpu.outputs_size()):
+                o = kpu.get_output_tensor(i)
+                outs.append(o.to_numpy() if hasattr(o, "to_numpy") else o)
+
+            dets = decode(outs, r, px, py)
+            for pts, sc in dets:
+                for i in range(4):
+                    x1, y1 = pts[i]
+                    x2, y2 = pts[(i + 1) % 4]
+                    img.draw_line(int(x1), int(y1), int(x2), int(y2),
+                                  color=(255, 0, 0), thickness=3)
+            img.draw_string_advanced(0, 0, 28, "n=%d %.1ffps" % (len(dets), clock.fps()),
+                                     color=(255, 0, 0))
+            Display.show_image(img)
+    finally:
+        kpu.deinit()
+        sensor.stop()
+        Display.deinit()
+        MediaManager.deinit()
+
+
+if __name__ == "__main__":
+    main()
