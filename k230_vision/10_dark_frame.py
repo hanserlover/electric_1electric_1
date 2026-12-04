@@ -455,6 +455,9 @@ def capture_picture():
                     "det=%d fps=%d %s" % (1 if corners is not None else 0,
                                           int(fps.fps()), diag[:20]),
                     color=(0, 255, 0))
+                # 版本号常显：确认 IDE 加载的是最新代码（改多次后极易加载旧版）
+                img.draw_string_advanced(8, 34, 18, SCRIPT_VERSION[:28],
+                                         color=(255, 255, 0))
 
                 sc = min(display_w / float(DET_W), display_h / float(DET_H))
                 ow = max(16, int(DET_W * sc)) // 16 * 16
