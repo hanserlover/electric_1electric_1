@@ -135,7 +135,15 @@ def main():
             # 320*320*2 = 204800 无法 reshape 成 (1,320,320,3) = 307200。
             r, px, py, nw, nh = letterbox_params(w, h, MODEL_SIZE)
             dst = image.Image(MODEL_SIZE, MODEL_SIZE, image.RGB888)
-            dst.draw_image(img, 0, 0, w, h, px, py, nw, nh)
+            # 先铺灰底：letterbox 的空白区应该是 114 灰，否则会留黑/脏数据
+            try:
+                dst.draw_rectangle(0, 0, MODEL_SIZE, MODEL_SIZE,
+                                   color=(114, 114, 114), fill=True)
+            except BaseException:
+                pass
+            # draw_image 的参数是 (image, x, y, x_scale, y_scale, roi)，
+            # x_scale 语义是「目标 = 源 × scale」，不是目标宽高
+            dst.draw_image(img, px, py, x_scale=r, y_scale=r)
             buf = dst.bytearray()          # 320*320*3 = 307200
             tensor = nn.from_numpy(
                 np.frombuffer(buf, dtype=np.uint8).reshape(
