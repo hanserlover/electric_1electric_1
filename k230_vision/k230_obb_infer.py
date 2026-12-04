@@ -22,7 +22,7 @@ from media.display import Display
 from media.media import MediaManager
 
 # ================= 可调参数 =================
-OBB_VERSION = "obb-infer v13  (日志写SD卡)"
+OBB_VERSION = "v14 slim-diag"
 KMODEL_PATH = "/sdcard/black_frame_obb.kmodel"
 MODEL_SIZE = 320          # 必须与训练/导出时一致
 CONF_TH = 0.35
@@ -152,21 +152,6 @@ def decode(outputs, ratio, pad_x, pad_y):
         cs = blk[4]
         angs = blk[5]
         na = len(cs)
-        # 诊断：打印几个候选的原始数值，判断坐标是归一化(0~1)还是像素(0~320)
-        if _DBG_ONCE[0] < 3:
-            print("[raw] block%d n=%d" % (k, na))
-            shown = 0
-            for i in range(na):
-                sc = sigmoid(float(cs[i]))
-                if sc < 0.15:
-                    continue
-                print("[raw]  i=%4d sc=%.3f cx=%.2f cy=%.2f w=%.2f h=%.2f ang=%.2f" % (
-                    i, sc, float(xs[i]), float(ys[i]),
-                    float(ws[i]), float(hs[i]), float(angs[i])))
-                shown += 1
-                if shown >= 4:
-                    break
-            _DBG_ONCE[0] += 1
         for i in range(na):
             sc = sigmoid(float(cs[i]))
             if sc < CONF_TH:
@@ -312,6 +297,9 @@ def main():
                                   color=(255, 0, 0), thickness=3)
             img.draw_string_advanced(0, 0, 28, "n=%d %.1ffps" % (len(dets), clock.fps()),
                                      color=(255, 0, 0))
+            if frame <= 5:
+                img.draw_string_advanced(0, 34, 20, OBB_VERSION[:34],
+                                         color=(255, 255, 0))
             Display.show_image(img)
     except BaseException as _e:
         # 把真正的异常打出来，不要被下面的清理代码盖掉
