@@ -29,7 +29,7 @@ from machine import FPIOA, UART
 from libs.YOLO import YOLO11
 from libs.Utils import *
 
-SCRIPT_VERSION = "09-yolo-spot-v6 dual-src"
+SCRIPT_VERSION = "09-yolo-spot-v7 roi-spot"
 
 # ============================================================
 # 1. 显示与采集
@@ -68,6 +68,7 @@ SPOT_MAX_SIDE = 40             # 边长超过这个的块不像光斑
 SPOT_MAX_AREA = 320            # 像素数上限，排除大块反光
 SPOT_ASPECT_MAX = 2.0          # 长宽比上限，排除长条反光
 SPOT_SOLID_MIN = 0.55          # 实心度下限，反光边缘虚、实心度低
+SPOT_SEARCH_R = 130            # 只在靶纸中心 ±130px 内找激光（半边长）
 
 # ============================================================
 # 4. 串口
@@ -238,8 +239,13 @@ def send_ascii(valid, w, h, pts, spot=None):
 # ============================================================
 # 光斑检测（CHN0 的 image 对象，彩色）
 # ============================================================
-def find_laser_spot(img):
+def find_laser_spot(img, roi=None):
     """颜色阈值找激光点（模型检不到时的兜底）。
+
+    roi: (x, y, w, h) —— 传入靶纸附近的区域。
+         打靶时激光点必然落在靶纸附近，用它做约束可以排除画面其它
+         区域的桌角/纸箱/墙面反光（实测不约束时 spot 会在
+         (428,124) / (293,258) / (482,438) 之间乱跳）。
 
     抗反光的关键：反光块通常是「大而圆/长条」，激光点是「小而紧凑且高亮」。
     所以同时要求：
@@ -250,9 +256,11 @@ def find_laser_spot(img):
     best = None
     best_px = 0
     try:
-        for b in img.find_blobs([SPOT_THRESHOLD],
-                                pixels_threshold=SPOT_PIXELS_MIN,
-                                area_threshold=SPOT_PIXELS_MIN):
+        blobs = img.find_blobs([SPOT_THRESHOLD],
+                               roi=roi,
+                               pixels_threshold=SPOT_PIXELS_MIN,
+                               area_threshold=SPOT_PIXELS_MIN)
+        for b in blobs:
             bw = b.w()
             bh = b.h()
             if bw > SPOT_MAX_SIDE or bh > SPOT_MAX_SIDE:
@@ -474,7 +482,19 @@ def capture_picture():
                 spot = box_center(lb)
                 spot_src = "M"
             else:
-                spot = find_laser_spot(img0)
+                # 用靶纸位置构造 ROI：激光点只可能在靶纸附近
+                roi = None
+                if corners is not None:
+                    pcx = sum(q[0] for q in corners) / 4.0
+                    pcy = sum(q[1] for q in corners) / 4.0
+                    R = SPOT_SEARCH_R
+                    rx = max(0, int(pcx) - R)
+                    ry = max(0, int(pcy) - R)
+                    rw = min(DET_W - rx, R * 2)
+                    rh = min(DET_H - ry, R * 2)
+                    if rw > 20 and rh > 20:
+                        roi = (rx, ry, rw, rh)
+                spot = find_laser_spot(img0, roi)
                 spot_src = "T" if spot else "-"
 
             # ---------- 绘制 ----------
