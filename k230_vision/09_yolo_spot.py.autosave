@@ -29,7 +29,7 @@ from machine import FPIOA, UART
 from libs.YOLO import YOLO11
 from libs.Utils import *
 
-SCRIPT_VERSION = "09-yolo-spot-v7 roi-spot"
+SCRIPT_VERSION = "09-yolo-spot-v8 m22092"
 
 # ============================================================
 # 1. 显示与采集
@@ -45,7 +45,7 @@ TO_IDE = True                  # 脱机可设 False
 # ============================================================
 # 2. YOLO
 # ============================================================
-KMODEL_PATH = "/sdcard/yolo11n_det_224.kmodel"   # 22083 版（2026-12-05 19:07 训练）
+KMODEL_PATH = "/sdcard/yolo11n_det_224.kmodel"   # 22092 版（2026-12-05 21:05 训练，双类别）
 # 新模型是双类别：需要按 class_id 区分「靶纸」和「激光点」。
 # 类别名顺序必须与训练时一致；如果发现靶纸/激光被认反了，
 # 把下面两个数字对调即可。
