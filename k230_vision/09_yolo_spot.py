@@ -29,7 +29,7 @@ from machine import FPIOA, UART
 from libs.YOLO import YOLO11
 from libs.Utils import *
 
-SCRIPT_VERSION = "09-yolo-spot-v9 spot-wide"
+SCRIPT_VERSION = "09-yolo-spot-v10 dump"
 
 # ============================================================
 # 1. 显示与采集
@@ -57,6 +57,11 @@ MAX_BOX = 10
 # ============================================================
 # 蓝色激光：亮度高 + B 通道明显为负
 SPOT_ENABLE = True
+# 调试用：把当前帧存成 /sdcard/live.jpg（每 2 秒覆盖一次）。
+# 用来在 PC 上精确测量激光点的真实 LAB 值，而不是靠猜阈值。
+# 调完阈值后设 False。
+DUMP_ENABLE = True
+DUMP_EVERY = 40                # 每 N 帧存一次（约 2 秒）
 # 判据说明：
 #   L 亮度：激光点要「够亮」。原来 55~100 的窗口太窄——
 #           光斑打到黑胶布上时能量被吸收，L 会掉到 50~70，
@@ -401,6 +406,17 @@ def capture_picture():
 
             box = pick_box(res)
             corners = bbox_to_corners(box) if box is not None else None
+
+            # ---------- 导出当前帧（调试用）----------
+            if DUMP_ENABLE and frame % DUMP_EVERY == 0:
+                try:
+                    _jpg = img0.compress(quality=92)
+                    _f = open("/sdcard/live.jpg", "wb")
+                    _f.write(_jpg)
+                    _f.close()
+                    print("[dump] /sdcard/live.jpg  spot=%s" % (str(spot),))
+                except BaseException as _e:
+                    print("[dump] fail:", _e)
 
             # ---------- 绘制 ----------
             if frame % SHOW_EVERY == 0:
