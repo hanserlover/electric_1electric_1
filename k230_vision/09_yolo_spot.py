@@ -474,6 +474,10 @@ def capture_picture():
                     ccy = int(sum(q[1] for q in corners) / 4.0)
                     img0.draw_cross(ccx, ccy, color=(255, 0, 255),
                                     size=10, thickness=2)
+                if lb is not None:
+                    img0.draw_rectangle(int(lb[0]), int(lb[1]),
+                                        int(lb[2]), int(lb[3]),
+                                        color=(255, 0, 255), thickness=2)
                 if spot is not None:
                     img0.draw_circle(int(spot[0]), int(spot[1]), 12,
                                      color=(0, 255, 255), thickness=3)
