@@ -29,7 +29,7 @@ from machine import FPIOA, UART
 from libs.YOLO import YOLO11
 from libs.Utils import *
 
-SCRIPT_VERSION = "09-yolo-spot-v10 dump"
+SCRIPT_VERSION = "09-yolo-spot-v11 track"
 
 # ============================================================
 # 1. 显示与采集
@@ -243,10 +243,23 @@ def send_ascii(valid, w, h, pts, spot=None):
 # ============================================================
 # 光斑检测（CHN0 的 image 对象，彩色）
 # ============================================================
+LAST_SPOT = [None]        # 上一帧的激光位置，用于连续性约束
+
+
 def find_laser_spot(img):
-    """返回 (cx, cy, pixels) 或 None"""
+    """找蓝色激光点。
+
+    取「像素最多」的 blob 会跳：黑线交叉点附近抗锯齿会产生偏蓝的块，
+    有时比激光点还大，于是这一帧选激光点、下一帧选到那条黑线
+    （实测 spot 在 272,123 / 293,162 之间来回跳，差 40 多像素）。
+
+    激光点是连续移动的，不会一帧跳几十像素。所以改用评分：
+        score = 像素数 / (1 + 到上一帧位置的距离 / 20)
+    离上一帧越近越优先，同时兼顾块的显著性。
+    """
+    prev = LAST_SPOT[0]
     best = None
-    best_px = 0
+    best_score = -1.0
     try:
         for b in img.find_blobs([SPOT_THRESHOLD],
                                 pixels_threshold=SPOT_PIXELS_MIN,
@@ -254,14 +267,24 @@ def find_laser_spot(img):
             if b.w() > SPOT_MAX_SIDE or b.h() > SPOT_MAX_SIDE:
                 continue
             px = b.pixels()
-            if px > best_px:
-                best_px = px
+            score = float(px)
+            if prev is not None:
+                dx = b.cx() - prev[0]
+                dy = b.cy() - prev[1]
+                d = math.sqrt(dx * dx + dy * dy)
+                # 距离 0 时不惩罚；距离越远惩罚越大
+                score = score / (1.0 + d / 20.0)
+            if score > best_score:
+                best_score = score
                 best = b
     except BaseException as e:
         print("[spot] 异常:", e)
         return None
     if best is None:
+        # 这一帧没找到，清掉历史避免下次被拉回旧位置
+        LAST_SPOT[0] = None
         return None
+    LAST_SPOT[0] = (best.cx(), best.cy())
     return (best.cx(), best.cy(), best.pixels())
 
 
