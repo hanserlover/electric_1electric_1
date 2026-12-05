@@ -29,7 +29,7 @@ from machine import FPIOA, UART
 from libs.YOLO import YOLO11
 from libs.Utils import *
 
-SCRIPT_VERSION = "09-yolo-spot-v3 dual-cls"
+SCRIPT_VERSION = "09-yolo-spot-v4 m22083"
 
 # ============================================================
 # 1. 显示与采集
@@ -45,7 +45,7 @@ TO_IDE = True                  # 脱机可设 False
 # ============================================================
 # 2. YOLO
 # ============================================================
-KMODEL_PATH = "/sdcard/yolo11n_det_224.kmodel"
+KMODEL_PATH = "/sdcard/yolo11n_det_224_22083.kmodel"
 # 新模型是双类别：需要按 class_id 区分「靶纸」和「激光点」。
 # 类别名顺序必须与训练时一致；如果发现靶纸/激光被认反了，
 # 把下面两个数字对调即可。
@@ -326,7 +326,13 @@ def pick_by_class(res, cls_id):
 
 
 def box_center(box):
-    """框中心"""
+    """检测框中心 = 激光点坐标。
+
+    box = (x, y, w, h, score)，x/y 是左上角，所以中心是：
+        cx = x + w/2
+        cy = y + h/2
+    这就是发给 STM32 的 lx/ly（34 字节帧偏移 12~15）。
+    """
     return (box[0] + box[2] * 0.5, box[1] + box[3] * 0.5)
 
 

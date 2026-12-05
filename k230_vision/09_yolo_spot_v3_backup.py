@@ -29,14 +29,14 @@ from machine import FPIOA, UART
 from libs.YOLO import YOLO11
 from libs.Utils import *
 
-SCRIPT_VERSION = "09-yolo-spot-v2 det224"
+SCRIPT_VERSION = "09-yolo-spot-v3 dual-cls"
 
 # ============================================================
 # 1. 显示与采集
 # ============================================================
 DISPLAY_MODE = "LCD"           # LCD=板载屏幕800x480 / VIRT=IDE / HDMI
 # 摄像头接在哪个 MIPI 接口：0=CSI0  1=CSI1  2=CSI2
-SENSOR_ID = 0
+SENSOR_ID = 2
 DET_W, DET_H = 640, 480        # CHN0：光斑检测 + 显示
 AI_W, AI_H = 640, 360          # CHN1：给 YOLO（16:9）
 
@@ -46,7 +46,12 @@ TO_IDE = True                  # 脱机可设 False
 # 2. YOLO
 # ============================================================
 KMODEL_PATH = "/sdcard/yolo11n_det_224.kmodel"
-LABELS = ["frame"]
+# 新模型是双类别：需要按 class_id 区分「靶纸」和「激光点」。
+# 类别名顺序必须与训练时一致；如果发现靶纸/激光被认反了，
+# 把下面两个数字对调即可。
+LABELS = ["frame", "laser"]
+PAPER_CLASS = 0                # 靶纸
+LASER_CLASS = 1                # 蓝色激光点
 MODEL_W, MODEL_H = 224, 224     # 新模型输入 224x224
 CONF_THRESH = 0.35
 NMS_THRESH = 0.45
@@ -56,8 +61,8 @@ MAX_BOX = 10
 # 3. 激光光斑（LAB 阈值）
 # ============================================================
 # 蓝色激光：亮度高 + B 通道明显为负
-SPOT_ENABLE = True
-SPOT_THRESHOLD = (55, 100, -45, 35, -90, -20)
+SPOT_ENABLE = True            # False 则完全不用模型检激光
+SPOT_THRESHOLD = (55, 100, -45, 35, -90, -20)   # 仅作兜底，默认不用（不抗反光）
 SPOT_PIXELS_MIN = 3            # 光斑只有几个像素
 SPOT_MAX_SIDE = 40             # 边长超过这个的块不像光斑
 
@@ -288,6 +293,43 @@ def pick_box(res):
     return best_in if best_in is not None else best_any
 
 
+def pick_by_class(res, cls_id):
+    """按类别挑面积最大的框。返回 (x, y, w, h, score) 或 None"""
+    if not res:
+        return None
+    try:
+        boxes = res[0]
+        clses = res[1]
+        scores = res[2]
+    except BaseException:
+        return None
+    n = len(boxes)
+    best = None
+    best_a = 0
+    for i in range(n):
+        if i >= len(scores) or i >= len(clses):
+            continue
+        if int(clses[i]) != int(cls_id):
+            continue
+        b = boxes[i]
+        x = float(b[0])
+        y = float(b[1])
+        w = float(b[2])
+        h = float(b[3])
+        if w < 4 or h < 4:
+            continue
+        a = w * h
+        if a > best_a:
+            best_a = a
+            best = (x, y, w, h, float(scores[i]))
+    return best
+
+
+def box_center(box):
+    """框中心"""
+    return (box[0] + box[2] * 0.5, box[1] + box[3] * 0.5)
+
+
 def bbox_to_corners(box):
     """bbox -> P1左下 P2右下 P3右上 P4左上"""
     x, y, w, h = box[0], box[1], box[2], box[3]
@@ -384,15 +426,18 @@ def capture_picture():
             arr = img1.to_numpy_ref()
 
             # ---------- 光斑 ----------
-            spot = find_laser_spot(img0) if SPOT_ENABLE else None
+            spot = None
 
             # ---------- YOLO ----------
             t0 = time.ticks_ms()
             res = yolo.run(arr)
             infer = time.ticks_ms() - t0
 
-            box = pick_box(res)
+            # 按类别分别取靶纸和激光点（模型检测，不受反光影响）
+            box = pick_by_class(res, PAPER_CLASS)
+            lb = pick_by_class(res, LASER_CLASS) if SPOT_ENABLE else None
             corners = bbox_to_corners(box) if box is not None else None
+            spot = box_center(lb) if lb is not None else None
 
             # ---------- 绘制 ----------
             if frame % SHOW_EVERY == 0:
@@ -429,6 +474,10 @@ def capture_picture():
                     ccy = int(sum(q[1] for q in corners) / 4.0)
                     img0.draw_cross(ccx, ccy, color=(255, 0, 255),
                                     size=10, thickness=2)
+                if lb is not None:
+                    img0.draw_rectangle(int(lb[0]), int(lb[1]),
+                                        int(lb[2]), int(lb[3]),
+                                        color=(255, 0, 255), thickness=2)
                 if spot is not None:
                     img0.draw_circle(int(spot[0]), int(spot[1]), 12,
                                      color=(0, 255, 255), thickness=3)
@@ -438,7 +487,7 @@ def capture_picture():
                     8, 6, 24,
                     "det=%d inf=%dms fps=%d %s" % (
                         1 if box is not None else 0, infer, int(fps.fps()),
-                        ("spot(%d,%d)" % (spot[0], spot[1])) if spot else "no-spot"),
+                        ("laser(%d,%d)%.2f" % (spot[0], spot[1], lb[4])) if spot else "no-laser"),
                     color=(0, 255, 0))
 
                 # 缩放到屏幕
