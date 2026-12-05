@@ -29,14 +29,14 @@ from machine import FPIOA, UART
 from libs.YOLO import YOLO11
 from libs.Utils import *
 
-SCRIPT_VERSION = "09-yolo-spot-v1"
+SCRIPT_VERSION = "09-yolo-spot-v2 det224"
 
 # ============================================================
 # 1. 显示与采集
 # ============================================================
 DISPLAY_MODE = "LCD"           # LCD=板载屏幕800x480 / VIRT=IDE / HDMI
 # 摄像头接在哪个 MIPI 接口：0=CSI0  1=CSI1  2=CSI2
-SENSOR_ID = 0
+SENSOR_ID = 2
 DET_W, DET_H = 640, 480        # CHN0：光斑检测 + 显示
 AI_W, AI_H = 640, 360          # CHN1：给 YOLO（16:9）
 
@@ -45,9 +45,9 @@ TO_IDE = True                  # 脱机可设 False
 # ============================================================
 # 2. YOLO
 # ============================================================
-KMODEL_PATH = "/sdcard/yolo11n_det_320fk.kmodel"
+KMODEL_PATH = "/sdcard/yolo11n_det_224.kmodel"
 LABELS = ["frame"]
-MODEL_W, MODEL_H = 320, 320
+MODEL_W, MODEL_H = 224, 224     # 新模型输入 224x224
 CONF_THRESH = 0.35
 NMS_THRESH = 0.45
 MAX_BOX = 10
