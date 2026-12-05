@@ -29,7 +29,7 @@ from machine import FPIOA, UART
 from libs.YOLO import YOLO11
 from libs.Utils import *
 
-SCRIPT_VERSION = "09-yolo-spot-v5 22083"
+SCRIPT_VERSION = "09-yolo-spot-v6 dual-src"
 
 # ============================================================
 # 1. 显示与采集
@@ -65,6 +65,9 @@ SPOT_ENABLE = True            # False 则完全不用模型检激光
 SPOT_THRESHOLD = (55, 100, -45, 35, -90, -20)   # 仅作兜底，默认不用（不抗反光）
 SPOT_PIXELS_MIN = 3            # 光斑只有几个像素
 SPOT_MAX_SIDE = 40             # 边长超过这个的块不像光斑
+SPOT_MAX_AREA = 320            # 像素数上限，排除大块反光
+SPOT_ASPECT_MAX = 2.0          # 长宽比上限，排除长条反光
+SPOT_SOLID_MIN = 0.55          # 实心度下限，反光边缘虚、实心度低
 
 # ============================================================
 # 4. 串口
@@ -236,16 +239,35 @@ def send_ascii(valid, w, h, pts, spot=None):
 # 光斑检测（CHN0 的 image 对象，彩色）
 # ============================================================
 def find_laser_spot(img):
-    """返回 (cx, cy, pixels) 或 None"""
+    """颜色阈值找激光点（模型检不到时的兜底）。
+
+    抗反光的关键：反光块通常是「大而圆/长条」，激光点是「小而紧凑且高亮」。
+    所以同时要求：
+      1. 尺寸在 SPOT_PIXELS_MIN ~ SPOT_MAX_AREA 之间
+      2. 外接矩形的长宽比接近 1（点状，不是长条反光）
+      3. 实心度 >= 0.55（反光边缘发虚，实心度低）
+    """
     best = None
     best_px = 0
     try:
         for b in img.find_blobs([SPOT_THRESHOLD],
                                 pixels_threshold=SPOT_PIXELS_MIN,
                                 area_threshold=SPOT_PIXELS_MIN):
-            if b.w() > SPOT_MAX_SIDE or b.h() > SPOT_MAX_SIDE:
+            bw = b.w()
+            bh = b.h()
+            if bw > SPOT_MAX_SIDE or bh > SPOT_MAX_SIDE:
                 continue
             px = b.pixels()
+            if px > SPOT_MAX_AREA:
+                continue
+            # 点状：长宽比接近 1
+            asp = max(bw, bh) / max(1.0, min(bw, bh))
+            if asp > SPOT_ASPECT_MAX:
+                continue
+            # 实心度：反光块边缘虚，实心度低
+            solid = px / float(bw * bh)
+            if solid < SPOT_SOLID_MIN:
+                continue
             if px > best_px:
                 best_px = px
                 best = b
@@ -254,7 +276,7 @@ def find_laser_spot(img):
         return None
     if best is None:
         return None
-    return (best.cx(), best.cy(), best.pixels())
+    return (best.cx(), best.cy())
 
 
 # ============================================================
@@ -439,11 +461,21 @@ def capture_picture():
             res = yolo.run(arr)
             infer = time.ticks_ms() - t0
 
-            # 按类别分别取靶纸和激光点（模型检测，不受反光影响）
+            # 靶纸：用模型（不受光照影响）
             box = pick_by_class(res, PAPER_CLASS)
-            lb = pick_by_class(res, LASER_CLASS) if SPOT_ENABLE else None
             corners = bbox_to_corners(box) if box is not None else None
-            spot = box_center(lb) if lb is not None else None
+
+            # 激光点：模型优先，检不到就用颜色阈值兜底。
+            # 原因：激光点在 640x480 里只有 8~10 像素，缩到模型输入 224 后
+            # 只剩 3~4 像素，网络很难学到；而它「高亮+蓝色」的特征非常明确，
+            # 颜色阈值反而擅长。两条路互补。
+            lb = pick_by_class(res, LASER_CLASS) if SPOT_ENABLE else None
+            if lb is not None:
+                spot = box_center(lb)
+                spot_src = "M"
+            else:
+                spot = find_laser_spot(img0)
+                spot_src = "T" if spot else "-"
 
             # ---------- 绘制 ----------
             if frame % SHOW_EVERY == 0:
@@ -493,7 +525,7 @@ def capture_picture():
                     8, 6, 24,
                     "det=%d inf=%dms fps=%d %s" % (
                         1 if box is not None else 0, infer, int(fps.fps()),
-                        ("laser(%d,%d)%.2f" % (spot[0], spot[1], lb[4])) if spot else "no-laser"),
+                        ("laser(%d,%d)%s" % (spot[0], spot[1], spot_src)) if spot else "no-laser"),
                     color=(0, 255, 0))
 
                 # 缩放到屏幕
