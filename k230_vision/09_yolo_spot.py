@@ -29,7 +29,7 @@ from machine import FPIOA, UART
 from libs.YOLO import YOLO11
 from libs.Utils import *
 
-SCRIPT_VERSION = "09-yolo-spot-v12 inquad"
+SCRIPT_VERSION = "09-yolo-spot-v13 cascade"
 
 # ============================================================
 # 1. 显示与采集
@@ -275,22 +275,8 @@ def point_in_quad(px, py, quad, expand=1.15):
     return True
 
 
-def find_laser_spot(img, inside_quad=None):
-    """找蓝色激光点。
-
-    inside_quad: 靶纸四角。传入后只接受落在靶纸内部（含 15% 外扩）
-                 的候选点 —— 打靶时激光必然打在靶纸上，用它排除
-                 靶纸外的反光（实测会误检到激光头/墙面反光点，
-                 表现为 spot 稳定地停在一个远离激光点的位置）。
-
-    取「像素最多」的 blob 会跳：黑线交叉点附近抗锯齿会产生偏蓝的块，
-    有时比激光点还大，于是这一帧选激光点、下一帧选到那条黑线
-    （实测 spot 在 272,123 / 293,162 之间来回跳，差 40 多像素）。
-
-    激光点是连续移动的，不会一帧跳几十像素。所以改用评分：
-        score = 像素数 / (1 + 到上一帧位置的距离 / 20)
-    离上一帧越近越优先，同时兼顾块的显著性。
-    """
+def _scan_spots(img, quad, expand):
+    """在给定四边形范围内（expand 倍外扩）扫一次候选点，返回最佳 blob"""
     prev = LAST_SPOT[0]
     best = None
     best_score = -1.0
@@ -300,9 +286,8 @@ def find_laser_spot(img, inside_quad=None):
                                 area_threshold=SPOT_PIXELS_MIN):
             if b.w() > SPOT_MAX_SIDE or b.h() > SPOT_MAX_SIDE:
                 continue
-            # 必须在靶纸内部（否则是靶纸外的反光）
-            if inside_quad is not None:
-                if not point_in_quad(b.cx(), b.cy(), inside_quad):
+            if quad is not None:
+                if not point_in_quad(b.cx(), b.cy(), quad, expand):
                     continue
             px = b.pixels()
             score = float(px)
@@ -310,7 +295,6 @@ def find_laser_spot(img, inside_quad=None):
                 dx = b.cx() - prev[0]
                 dy = b.cy() - prev[1]
                 d = math.sqrt(dx * dx + dy * dy)
-                # 距离 0 时不惩罚；距离越远惩罚越大
                 score = score / (1.0 + d / 20.0)
             if score > best_score:
                 best_score = score
@@ -318,12 +302,41 @@ def find_laser_spot(img, inside_quad=None):
     except BaseException as e:
         print("[spot] 异常:", e)
         return None
-    if best is None:
-        # 这一帧没找到，清掉历史避免下次被拉回旧位置
+    return best
+
+
+def find_laser_spot(img, inside_quad=None):
+    """分级搜索蓝色激光点。
+
+    为什么分级：
+      只用「靶纸内」会漏掉激光还没打到靶纸上的阶段（用户实测：
+      激光移到靶纸外就完全识别不到）。但完全不限范围又会捡到
+      激光头/墙面/桌角的反光。
+      所以按可信度从高到低依次放宽，先信任物理约束，再退回全景。
+
+    级别：
+      1. 靶纸内（1.05 倍，几乎不外扩）   —— 打靶稳态，最可靠
+      2. 靶纸外扩 2.2 倍                —— 激光刚偏移一点
+      3. 全图（不限制）                  —— 激光还在靶纸外
+
+    每级都用「像素数 / (1 + 到上一帧距离/20)」评分，保持时间连续性。
+    """
+    if inside_quad is not None:
+        b = _scan_spots(img, inside_quad, 1.05)
+        if b is not None:
+            LAST_SPOT[0] = (b.cx(), b.cy())
+            return (b.cx(), b.cy(), b.pixels())
+        b = _scan_spots(img, inside_quad, 2.2)
+        if b is not None:
+            LAST_SPOT[0] = (b.cx(), b.cy())
+            return (b.cx(), b.cy(), b.pixels())
+
+    b = _scan_spots(img, None, 1.0)
+    if b is None:
         LAST_SPOT[0] = None
         return None
-    LAST_SPOT[0] = (best.cx(), best.cy())
-    return (best.cx(), best.cy(), best.pixels())
+    LAST_SPOT[0] = (b.cx(), b.cy())
+    return (b.cx(), b.cy(), b.pixels())
 
 
 # ============================================================
