@@ -29,7 +29,7 @@ from machine import FPIOA, UART
 from libs.YOLO import YOLO11
 from libs.Utils import *
 
-SCRIPT_VERSION = "09-yolo-spot-v11 track"
+SCRIPT_VERSION = "09-yolo-spot-v12 inquad"
 
 # ============================================================
 # 1. 显示与采集
@@ -246,8 +246,42 @@ def send_ascii(valid, w, h, pts, spot=None):
 LAST_SPOT = [None]        # 上一帧的激光位置，用于连续性约束
 
 
-def find_laser_spot(img):
+def point_in_quad(px, py, quad, expand=1.15):
+    """判断点是否落在四边形内（含少量外扩，允许光斑压在框边上）。
+
+    quad 按 P1左下 P2右下 P3右上 P4左上 排列。
+    用叉积判断：点在同一侧的所有边内，即在四边形内。
+    expand > 1 时先绕中心放大四边形，给边缘留余量。
+    """
+    cx = sum(q[0] for q in quad) / 4.0
+    cy = sum(q[1] for q in quad) / 4.0
+    pts = [(cx + (q[0] - cx) * expand, cy + (q[1] - cy) * expand) for q in quad]
+
+    sign = 0
+    for i in range(4):
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % 4]
+        cross = (x2 - x1) * (py - y1) - (y2 - y1) * (px - x1)
+        if cross > 0.0001:
+            s = 1
+        elif cross < -0.0001:
+            s = -1
+        else:
+            continue
+        if sign == 0:
+            sign = s
+        elif sign != s:
+            return False
+    return True
+
+
+def find_laser_spot(img, inside_quad=None):
     """找蓝色激光点。
+
+    inside_quad: 靶纸四角。传入后只接受落在靶纸内部（含 15% 外扩）
+                 的候选点 —— 打靶时激光必然打在靶纸上，用它排除
+                 靶纸外的反光（实测会误检到激光头/墙面反光点，
+                 表现为 spot 稳定地停在一个远离激光点的位置）。
 
     取「像素最多」的 blob 会跳：黑线交叉点附近抗锯齿会产生偏蓝的块，
     有时比激光点还大，于是这一帧选激光点、下一帧选到那条黑线
@@ -266,6 +300,10 @@ def find_laser_spot(img):
                                 area_threshold=SPOT_PIXELS_MIN):
             if b.w() > SPOT_MAX_SIDE or b.h() > SPOT_MAX_SIDE:
                 continue
+            # 必须在靶纸内部（否则是靶纸外的反光）
+            if inside_quad is not None:
+                if not point_in_quad(b.cx(), b.cy(), inside_quad):
+                    continue
             px = b.pixels()
             score = float(px)
             if prev is not None:
@@ -420,7 +458,6 @@ def capture_picture():
             arr = img1.to_numpy_ref()
 
             # ---------- 光斑 ----------
-            spot = find_laser_spot(img0) if SPOT_ENABLE else None
 
             # ---------- YOLO ----------
             t0 = time.ticks_ms()
@@ -429,6 +466,8 @@ def capture_picture():
 
             box = pick_box(res)
             corners = bbox_to_corners(box) if box is not None else None
+            # 激光点必须在靶纸四边形内部（含 15% 外扩），排除靶纸外的反光
+            spot = find_laser_spot(img0, corners) if SPOT_ENABLE else None
 
             # ---------- 导出当前帧（调试用）----------
             if DUMP_ENABLE and frame % DUMP_EVERY == 0:
