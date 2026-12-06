@@ -29,7 +29,7 @@ from machine import FPIOA, UART
 from libs.YOLO import YOLO11
 from libs.Utils import *
 
-SCRIPT_VERSION = "09-yolo-spot-v13 cascade"
+SCRIPT_VERSION = "09-yolo-spot-v14 lum"
 
 # ============================================================
 # 1. 显示与采集
@@ -72,6 +72,7 @@ SPOT_THRESHOLD = (40, 130, -45, 35, -90, -20)
 # 黑框不反光，光斑直径会从 8~10px 缩到 2~3px，甚至 1~2px，
 # 下限设 3 会在边界上反复横跳，降到 1。
 SPOT_PIXELS_MIN = 1            # 光斑最小像素数
+SPOT_MIN_LUM = 60             # 最低亮度，太暗的蓝色块不是激光点
 SPOT_MAX_SIDE = 40             # 边长超过这个的块不像光斑
 
 # ============================================================
@@ -275,6 +276,18 @@ def point_in_quad(px, py, quad, expand=1.15):
     return True
 
 
+def _blob_brightness(img, b):
+    """取 blob 中心的平均亮度。激光点是画面里最亮的蓝点，
+    蓝色塑料件/反光的亮度明显低，用它做权重能把两者分开。"""
+    try:
+        cx = b.cx()
+        cy = b.cy()
+        st = img.get_statistics(roi=(max(0, cx - 2), max(0, cy - 2), 5, 5))
+        return float(st.l_mean())
+    except BaseException:
+        return 0.0
+
+
 def _scan_spots(img, quad, expand):
     """在给定四边形范围内（expand 倍外扩）扫一次候选点，返回最佳 blob"""
     prev = LAST_SPOT[0]
@@ -290,7 +303,11 @@ def _scan_spots(img, quad, expand):
                 if not point_in_quad(b.cx(), b.cy(), quad, expand):
                     continue
             px = b.pixels()
-            score = float(px)
+            lum = _blob_brightness(img, b)
+            if lum < SPOT_MIN_LUM:
+                continue          # 太暗，不是激光点
+            # 评分 = 像素数 × (亮度/100)²，亮度权重高，暗的蓝块被压下去
+            score = float(px) * (lum / 100.0) * (lum / 100.0)
             if prev is not None:
                 dx = b.cx() - prev[0]
                 dy = b.cy() - prev[1]
@@ -331,7 +348,12 @@ def find_laser_spot(img, inside_quad=None):
             LAST_SPOT[0] = (b.cx(), b.cy())
             return (b.cx(), b.cy(), b.pixels())
 
-    b = _scan_spots(img, None, 1.0)
+    if inside_quad is not None:
+        # 第 3 级：靶纸 3.5 倍范围。不用全图 —— 全图会捡到画面角落的
+        # 蓝色杂物（实测 spot 报告 (401,150)，而真实激光点在 (400,260)）。
+        b = _scan_spots(img, inside_quad, 3.5)
+    else:
+        b = _scan_spots(img, None, 1.0)
     if b is None:
         LAST_SPOT[0] = None
         return None
